@@ -44,7 +44,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['drag', 'arrows'],
     medals: [10, 25, 45],
     sprites: ['catch-paddle', 'catch-fruit', 'catch-bomb', 'stars-star'],
-    thumbnail: '/assets/thumbs/catch.png',
+    thumbnail: '/assets/v2/thumbs/catch.png',
     palette: {
       accent: '#ff6b9d',
       accentInk: '#240814',
@@ -64,7 +64,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap'],
     medals: [8, 18, 32],
     sprites: ['tapdot-target', 'tapdot-skull', 'stars-star'],
-    thumbnail: '/assets/thumbs/tapdot.png',
+    thumbnail: '/assets/v2/thumbs/tapdot.png',
     palette: {
       accent: '#38bdf8',
       accentInk: '#04141f',
@@ -85,7 +85,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap'],
     medals: [12, 26, 45],
     sprites: ['race-target', 'stars-star'],
-    thumbnail: '/assets/thumbs/race.png',
+    thumbnail: '/assets/v2/thumbs/race.png',
     palette: {
       accent: '#22d3ee',
       accentInk: '#04181c',
@@ -105,7 +105,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['drag', 'arrows'],
     medals: [12, 28, 50],
     sprites: ['dodge-player', 'dodge-block', 'stars-star'],
-    thumbnail: '/assets/thumbs/dodge.png',
+    thumbnail: '/assets/v2/thumbs/dodge.png',
     palette: {
       accent: '#34d399',
       accentInk: '#052016',
@@ -125,7 +125,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap', 'space', 'hold'],
     medals: [6, 15, 28],
     sprites: ['jump-player', 'jump-ground', 'stars-star'],
-    thumbnail: '/assets/thumbs/jump.png',
+    thumbnail: '/assets/v2/thumbs/jump.png',
     palette: {
       accent: '#f59e0b',
       accentInk: '#1f1202',
@@ -146,7 +146,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['hold', 'space'],
     medals: [8, 18, 32],
     sprites: ['balance-needle', 'balance-zone'],
-    thumbnail: '/assets/thumbs/balance.png',
+    thumbnail: '/assets/v2/thumbs/balance.png',
     palette: {
       accent: '#7dd3fc',
       accentInk: '#061a26',
@@ -167,7 +167,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap'],
     medals: [10, 24, 42],
     sprites: ['stars-star', 'tapdot-skull'],
-    thumbnail: '/assets/thumbs/stars.png',
+    thumbnail: '/assets/v2/thumbs/stars.png',
     palette: {
       accent: '#facc15',
       accentInk: '#1c1502',
@@ -187,7 +187,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['drag'],
     medals: [10, 25, 45],
     sprites: ['slice-fruit', 'catch-fruit', 'catch-bomb'],
-    thumbnail: '/assets/thumbs/slice.png',
+    thumbnail: '/assets/v2/thumbs/slice.png',
     palette: {
       accent: '#f43f5e',
       accentInk: '#20050c',
@@ -207,7 +207,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap', 'space'],
     medals: [8, 20, 35],
     sprites: [],
-    thumbnail: '/assets/thumbs/stack.png',
+    thumbnail: '/assets/v2/thumbs/stack.png',
     palette: {
       accent: '#a78bfa',
       accentInk: '#140924',
@@ -228,7 +228,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap'],
     medals: [3, 6, 10],
     sprites: [],
-    thumbnail: '/assets/thumbs/memory.png',
+    thumbnail: '/assets/v2/thumbs/memory.png',
     palette: {
       accent: '#2dd4bf',
       accentInk: '#041a17',
@@ -248,7 +248,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap', 'space'],
     medals: [5, 15, 30],
     sprites: ['flap-bird'],
-    thumbnail: '/assets/thumbs/flap.png',
+    thumbnail: '/assets/v2/thumbs/flap.png',
     palette: {
       accent: '#818cf8',
       accentInk: '#0a0c24',
@@ -268,7 +268,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['tap', 'drag', 'arrows'],
     medals: [12, 30, 55],
     sprites: ['swipe-car', 'swipe-barrier', 'stars-star'],
-    thumbnail: '/assets/thumbs/swipe.png',
+    thumbnail: '/assets/v2/thumbs/swipe.png',
     palette: {
       accent: '#fb923c',
       accentInk: '#200e02',
@@ -289,7 +289,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['hold', 'space'],
     medals: [5, 12, 22],
     sprites: ['race-target', 'stars-star'],
-    thumbnail: '/assets/thumbs/hold.png',
+    thumbnail: '/assets/v2/thumbs/hold.png',
     palette: {
       accent: '#e879f9',
       accentInk: '#1f0624',
@@ -309,7 +309,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['drag', 'arrows'],
     medals: [6, 15, 28],
     sprites: [],
-    thumbnail: '/assets/thumbs/snake.png',
+    thumbnail: '/assets/v2/thumbs/snake.png',
     palette: {
       accent: '#4ade80',
       accentInk: '#052010',
@@ -329,7 +329,7 @@ export const GAME_CATALOG: Record<string, GameCatalogEntry> = {
     controls: ['drag', 'arrows'],
     medals: [15, 35, 65],
     sprites: [],
-    thumbnail: '/assets/thumbs/bricks.png',
+    thumbnail: '/assets/v2/thumbs/bricks.png',
     palette: {
       accent: '#38bdf8',
       accentInk: '#041624',

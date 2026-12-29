@@ -778,7 +778,16 @@ article:focus-visible,
   align-items: center;
   justify-content: center;
   min-height: 0;
+  overflow: hidden;
+  padding: 4px 0;
   transition: transform 180ms ease;
+}
+
+.bento-art .thumb-img--tile {
+  width: auto;
+  height: 100%;
+  max-width: 96px;
+  max-height: 96px;
 }
 
 .bento-card:hover .bento-art {
@@ -789,8 +798,9 @@ article:focus-visible,
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   z-index: 2;
+  flex-shrink: 0;
 }
 
 .bento-copy {

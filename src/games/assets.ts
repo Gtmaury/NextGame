@@ -13,7 +13,7 @@ export async function loadGameSprites(k: KaplayCtx, gameId: string): Promise<voi
     names.map(async (name) => {
       if (loadedSprites.has(name)) return
       try {
-        await k.loadSprite(name, `/assets/sprites/${name}.png`)
+        await k.loadSprite(name, `/assets/v2/sprites/${name}.png`)
         loadedSprites.add(name)
       } catch (err) {
         console.warn(`[assets] failed to load sprite "${name}"`, err)
