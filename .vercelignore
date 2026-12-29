@@ -7,3 +7,6 @@ dist
 openspec
 .env*
 .vercel
+android
+.github
+scripts
