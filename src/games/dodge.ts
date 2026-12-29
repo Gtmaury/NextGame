@@ -1,174 +1,221 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
+import { sfx } from '../runtime/audio'
 import { loadGameSprites } from './assets'
-import { burst } from './fx'
-import { applyBackground, makeHud, resetBackground } from './hud'
+import { getCatalogEntry } from './catalog'
+import { addStarfield, popupText, screenFlash, spawnParticles, spawnRing } from './fx'
 import { createGameInput } from './input'
-import { getTheme } from './themes'
+
+interface Telegraph {
+  x: number
+  timer: number
+  speed: number
+  vx: number
+}
+
+interface Hazard {
+  x: number
+  y: number
+  vy: number
+  vx: number
+  grazed: boolean
+  phase: number
+  age: number
+  sprite: any
+}
 
 export const game: MiniGameDef = {
   id: 'dodge',
-  title: 'Esquiva',
-  thumbnail: '🛡️',
-  lifeModel: 'retry',
-  initialLives: 3,
+  sprites: ['dodge-player', 'dodge-block', 'stars-star'],
   async preload(k) {
     await loadGameSprites(k, game.id)
   },
-  mount(k, cb) {
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
     const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
+    const W = session.width
+    const H = session.height
+    const PLAYER_Y = H - 106
+    const PLAYER_HALF = 24
+    k.setBackground(...pal.bg)
 
-    const W = k.width()
-    const H = k.height()
-    let lives = game.initialLives
+    addStarfield(k, session, pal.accentRgb, 24, 52)
+
+    let lives = entry.initialLives
     let score = 0
-    let over = false
-    let spawnT = 0.8
+    let grazes = 0
     let invuln = 0
-    let animT = 0
-
-    k.add([
-      k.rect(W, 100),
-      k.pos(0, H - 100),
-      k.color(...theme.danger),
-      k.opacity(0.12),
-      k.z(0),
-      TAG,
-    ])
+    let spawnT = 0.5
+    let playerX = W / 2
+    let lastX = W / 2
+    const telegraphs: Telegraph[] = []
+    const hazards: Hazard[] = []
 
     const player = k.add([
       k.sprite('dodge-player'),
-      k.scale(0.95),
-      k.opacity(1),
-      k.rotate(0),
-      k.pos(W / 2, H - 90),
-      k.area(),
+      k.pos(playerX, PLAYER_Y),
       k.anchor('center'),
-      k.z(10),
-      'player',
+      k.scale(0.6),
+      k.rotate(0),
+      k.opacity(1),
+      k.z(12),
       TAG,
     ])
 
-    const hud = makeHud(k, TAG, theme)
-
-    function renderHud() {
-      hud.set({ lives, label: hudLv(1 + Math.floor(score / 5)), score: hudPts(score) })
-    }
-
-    function end() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function hit() {
-      if (over || invuln > 0) return
-      lives--
-      invuln = 0.8
-      renderHud()
-      k.shake(12)
-      player.scale = k.vec2(1.2, 0.72)
-      k.tween(k.vec2(1.2, 0.72), k.vec2(0.95, 0.95), 0.2, (v) => {
-        player.scale = v
+    function emitHud() {
+      session.hud({
+        lives,
+        maxLives: entry.initialLives,
+        score,
+        level: 1 + Math.floor(score / 8),
       })
-      if (lives <= 0) end()
     }
 
-    function fallSpeed() {
-      return Math.min(220 + score * 18, 620)
+    function queueHazard() {
+      const x = k.rand(36, W - 36)
+      const speed = Math.min(590, 245 + score * 9) * k.rand(0.9, 1.18)
+      // Fixed homing bug! Calculate vx from actual spawn X!
+      const homing = score >= 6 && k.rand(0, 1) < Math.min(0.4, 0.14 + score * 0.008)
+      const vx = homing ? Math.sign(playerX - x) * Math.min(95, 34 + score * 1.6) : 0
+      telegraphs.push({ x, timer: 0.42, speed, vx })
     }
 
-    function spawn() {
-      const homing = score >= 8 && k.rand(0, 1) < Math.min(0.35, 0.1 + score * 0.01)
-      const vx = homing
-        ? Math.sign(player.pos.x - k.rand(50, W - 50)) * Math.min(90, 30 + score)
-        : 0
-      const o = k.add([
+    function spawnHazard(t: Telegraph) {
+      const sp = k.add([
         k.sprite('dodge-block'),
-        k.scale(0.9),
-        k.rotate(0),
-        k.pos(k.rand(50, W - 50), -30),
-        k.area(),
+        k.pos(t.x, session.playTop - 20),
         k.anchor('center'),
-        'obstacle',
+        k.scale(0.62),
+        k.rotate(0),
+        k.z(8),
         TAG,
       ])
-      const sf = k.rand(0.8, 1.2)
-      const driftAmp = Math.min(60, score * 2)
-      const phase = k.rand(0, Math.PI * 2)
-      let age = 0
-      o.onUpdate(() => {
-        const dt = k.dt()
-        age += dt
-        o.pos.y += fallSpeed() * sf * dt
-        o.pos.x += (Math.sin(age * 3 + phase) * driftAmp + vx) * dt
-        o.pos.x = Math.max(24, Math.min(W - 24, o.pos.x))
-        const s = 0.9 * Math.min(1, age / 0.15)
-        o.scale = k.vec2(s, s)
-        o.angle = Math.sin(age * 3 + phase) * 10
+      hazards.push({
+        x: t.x,
+        y: session.playTop - 20,
+        vy: t.speed,
+        vx: t.vx,
+        grazed: false,
+        phase: k.rand(0, Math.PI * 2),
+        age: 0,
+        sprite: sp,
       })
     }
 
-    function spawnWave() {
-      spawn()
-      if (score >= 15) spawn()
-    }
+    // Telegraph warning chevrons at top of playfield
+    session.onDraw(() => {
+      for (const t of telegraphs) {
+        const pulse = Math.sin(t.timer * 32) > 0 ? 1 : 0.4
+        k.drawPolygon({
+          pts: [
+            k.vec2(t.x - 10, session.playTop + 6),
+            k.vec2(t.x + 10, session.playTop + 6),
+            k.vec2(t.x, session.playTop + 22),
+          ],
+          color: k.rgb(...pal.danger),
+          opacity: pulse,
+        })
+      }
+    })
 
     const input = createGameInput(k)
 
-    const update = k.onUpdate(() => {
-      if (over) return
-      const half = 22
-      const dt = k.dt()
-      let targetX = player.pos.x
-      if (input.isKeyDown('arrowleft') || input.isKeyDown('a')) {
-        targetX -= 520 * dt
-      } else if (input.isKeyDown('arrowright') || input.isKeyDown('d')) {
-        targetX += 520 * dt
-      } else {
-        targetX = input.pos().x
+    session.onTick((dt) => {
+      lastX = playerX
+      if (input.device === 'keyboard') {
+        if (input.isKeyDown('arrowleft') || input.isKeyDown('a')) playerX -= 500 * dt
+        if (input.isKeyDown('arrowright') || input.isKeyDown('d')) playerX += 500 * dt
+      } else if (input.hasPointer) {
+        playerX += (input.pos().x - playerX) * Math.min(1, dt * 20)
       }
-      targetX = Math.max(half, Math.min(W - half, targetX))
-      const dx = targetX - player.pos.x
-      player.pos.x = targetX
-      player.angle = Math.max(-14, Math.min(14, dx * 0.9))
-      animT += k.dt()
+      playerX = Math.max(PLAYER_HALF, Math.min(W - PLAYER_HALF, playerX))
+      player.pos.x = playerX
+      const velX = (playerX - lastX) / Math.max(0.001, dt)
+      player.angle = Math.max(-18, Math.min(18, velX * 0.032))
+    })
+
+    session.onUpdate((dt) => {
       if (invuln > 0) {
-        invuln -= k.dt()
-        player.opacity = Math.sin(invuln * 30) > 0 ? 1 : 0.35
+        invuln -= dt
+        player.opacity = Math.sin(invuln * 28) > 0 ? 1 : 0.35
       } else {
         player.opacity = 1
-        player.scale.y = 0.95 + Math.sin(animT * 8) * 0.03
       }
 
-      spawnT -= k.dt()
+      spawnT -= dt
       if (spawnT <= 0) {
-        spawnWave()
-        spawnT = Math.max(0.25, 0.85 - score * 0.03)
+        queueHazard()
+        if (score >= 16 && k.rand(0, 1) < 0.45) queueHazard()
+        spawnT = Math.max(0.32, 0.85 - score * 0.018)
       }
 
-      for (const o of k.get('obstacle') as any[]) {
-        if (o.isColliding(player)) {
-          burst(k, TAG, 'dodge-block', o.pos.x, o.pos.y, 0.9)
-          o.destroy()
-          hit()
-        } else if (o.pos.y > H + 30) {
-          o.destroy()
+      for (let i = telegraphs.length - 1; i >= 0; i--) {
+        telegraphs[i].timer -= dt
+        if (telegraphs[i].timer <= 0) {
+          spawnHazard(telegraphs[i])
+          telegraphs.splice(i, 1)
+        }
+      }
+
+      for (let i = hazards.length - 1; i >= 0; i--) {
+        const h = hazards[i]
+        h.age += dt
+        h.y += h.vy * dt
+        h.x += (h.vx + Math.sin(h.age * 3.5 + h.phase) * Math.min(48, score * 1.4)) * dt
+        h.x = Math.max(24, Math.min(W - 24, h.x))
+        h.sprite.pos.x = h.x
+        h.sprite.pos.y = h.y
+        h.sprite.angle = Math.sin(h.age * 4 + h.phase) * 12
+
+        const d = Math.hypot(h.x - playerX, h.y - PLAYER_Y)
+        if (d < 34) {
+          h.sprite.destroy()
+          hazards.splice(i, 1)
+          if (invuln <= 0) {
+            lives--
+            invuln = 0.95
+            sfx.hit()
+            screenFlash(k, session, pal.danger, 0.34, 12, 0.3)
+            spawnParticles(k, session, h.x, h.y, [248, 113, 113], 16, 240, 260, 7)
+            session.hitStop(0.05)
+            emitHud()
+            if (lives <= 0) {
+              session.lose(score, { bonusStat: `${grazes} graze` })
+              return
+            }
+          }
+          continue
+        }
+
+        // Exciting near-miss graze reward!
+        if (!h.grazed && d < 66 && h.y > PLAYER_Y - 12 && invuln <= 0) {
+          h.grazed = true
+          grazes++
+          score += 2
+          sfx.bonus()
+          spawnRing(k, session, playerX, PLAYER_Y, pal.accentRgb, 18, 48, 0.22, 2.5)
+          popupText(k, session, playerX, PLAYER_Y - 34, 'GRAZE +2', pal.accentRgb, 14, 34)
+          emitHud()
+        }
+
+        if (h.y > H + 42) {
+          h.sprite.destroy()
+          hazards.splice(i, 1)
           score++
-          renderHud()
+          emitHud()
         }
       }
     })
 
-    renderHud()
+    input.onPress(() => {
+      if (session.phase === 'ready') session.start()
+    })
 
-    return () => {
+    session.onCleanup(() => {
       input.cancel()
-      update.cancel()
       k.destroyAll(TAG)
-      resetBackground(k)
-    }
+    })
+
+    emitHud()
   },
 }

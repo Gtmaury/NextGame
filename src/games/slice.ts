@@ -1,190 +1,271 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
-import { alarm } from './fx'
-import { applyBackground, makeHud, resetBackground } from './hud'
+import { sfx } from '../runtime/audio'
+import { loadGameSprites } from './assets'
+import { getCatalogEntry } from './catalog'
+import { addBackdropGlow, popupText, screenFlash, spawnParticles, spawnRing } from './fx'
 import { createGameInput } from './input'
-import { getTheme } from './themes'
+
+interface TossObj {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  rot: number
+  vr: number
+  r: number
+  bad: boolean
+  sliced: boolean
+  sprite: any
+}
+
+interface Half {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  rot: number
+  vr: number
+  life: number
+  color: [number, number, number]
+}
 
 export const game: MiniGameDef = {
   id: 'slice',
-  title: 'Corte',
-  thumbnail: '✂️',
-  lifeModel: 'retry',
-  initialLives: 3,
-  async preload() {},
-  mount(k, cb) {
+  sprites: ['slice-fruit', 'catch-fruit', 'catch-bomb'],
+  async preload(k) {
+    await loadGameSprites(k, game.id)
+  },
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
     const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
+    const W = session.width
+    const H = session.height
+    const GRAVITY = 560
+    k.setBackground(...pal.bg)
 
-    const W = k.width()
-    const H = k.height()
-    let lives = game.initialLives
+    addBackdropGlow(k, session, pal.accentRgb, W / 2, H * 0.55, 220, 0.09)
+
+    let lives = entry.initialLives
     let score = 0
-    let over = false
-    let spawnT = 0.7
-    let slash: { x0: number; y0: number; x1: number; y1: number; life: number } | null = null
+    let combo = 0
+    let maxCombo = 0
+    let spawnT = 0.45
     let dragging = false
-    let dragFrom: { x: number; y: number } | null = null
+    let sliceStreak = 0
+    let lastPos: { x: number; y: number } | null = null
+    const objs: TossObj[] = []
+    const halves: Half[] = []
+    const trail: { x: number; y: number; life: number }[] = []
 
-    const hud = makeHud(k, TAG, theme)
-
-    function renderHud() {
-      hud.set({ lives, label: hudLv(1 + Math.floor(score / 6)), score: hudPts(score) })
+    function emitHud() {
+      session.hud({
+        lives,
+        maxLives: entry.initialLives,
+        score,
+        combo,
+        level: 1 + Math.floor(score / 8),
+      })
     }
 
-    function end() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function hitMiss() {
-      if (over) return
-      lives--
-      renderHud()
-      alarm(k, TAG, 10)
-      if (lives <= 0) end()
-    }
-
-    function segHitsCircle(
-      x0: number,
-      y0: number,
-      x1: number,
-      y1: number,
-      cx: number,
-      cy: number,
-      r: number,
-    ) {
+    function segHitsCircle(x0: number, y0: number, x1: number, y1: number, cx: number, cy: number, r: number) {
       const dx = x1 - x0
       const dy = y1 - y0
       const len2 = dx * dx + dy * dy || 1
-      let t = ((cx - x0) * dx + (cy - y0) * dy) / len2
-      t = Math.max(0, Math.min(1, t))
+      const t = Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / len2))
       const px = x0 + t * dx
       const py = y0 + t * dy
-      const ddx = cx - px
-      const ddy = cy - py
-      return ddx * ddx + ddy * ddy <= r * r
+      return (cx - px) ** 2 + (cy - py) ** 2 <= r * r
     }
 
-    function spawn() {
-      const fromLeft = k.rand(0, 1) < 0.5
-      const y = k.rand(H * 0.22, H * 0.72)
-      const speed = 180 + score * 12
-      const r = k.rand(18, 28)
-      const fruit = k.add([
-        k.circle(r),
-        k.pos(fromLeft ? -40 : W + 40, y),
-        k.color(...theme.secondary),
-        k.outline(3, k.rgb(...theme.primary)),
-        k.area(),
+    function spawnToss(bad: boolean) {
+      const x = k.rand(84, W - 84)
+      const y = H + 42
+      const vx = ((W / 2) - x) * k.rand(0.45, 0.9) + k.rand(-55, 55)
+      const vy = -k.rand(580, 710)
+      const useTomato = k.rand(0, 1) < 0.5
+      const spName = bad ? 'catch-bomb' : useTomato ? 'slice-fruit' : 'catch-fruit'
+      const sp = k.add([
+        k.sprite(spName),
+        k.pos(x, y),
         k.anchor('center'),
+        k.scale(bad ? 0.72 : 0.76),
         k.rotate(0),
-        k.scale(1),
-        k.z(5),
-        'fruit',
+        k.z(8),
         TAG,
-        { vx: fromLeft ? speed : -speed, vr: k.rand(-120, 120), sliced: false, rad: r },
       ])
-      fruit.onUpdate(() => {
-        if (over || fruit.sliced) return
-        fruit.pos.x += fruit.vx * k.dt()
-        ;(fruit as any).angle += fruit.vr * k.dt()
-        if (fruit.pos.x < -80 || fruit.pos.x > W + 80) {
-          fruit.destroy()
-          hitMiss()
-        }
+      objs.push({
+        x, y, vx, vy,
+        rot: 0,
+        vr: k.rand(-180, 180),
+        r: bad ? 30 : 34,
+        bad,
+        sliced: false,
+        sprite: sp,
       })
     }
 
-    function slashFruits(x0: number, y0: number, x1: number, y1: number) {
-      slash = { x0, y0, x1, y1, life: 0.12 }
-      for (const f of k.get('fruit') as any[]) {
-        if (f.sliced) continue
-        if (segHitsCircle(x0, y0, x1, y1, f.pos.x, f.pos.y, f.rad + 8)) {
-          f.sliced = true
+    session.onDraw(() => {
+      // Split fruit halves flying apart!
+      for (const h of halves) {
+        k.drawCircle({
+          pos: k.vec2(h.x, h.y),
+          radius: 16 * (h.life / 0.55),
+          color: k.rgb(...h.color),
+          opacity: h.life / 0.55,
+          outline: { width: 2, color: k.rgb(20, 10, 14), opacity: h.life / 0.55 },
+        })
+      }
+
+      // Tapered glowing blade ribbon
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1]
+        const b = trail[i]
+        const ratio = Math.max(0, b.life / 0.2)
+        k.drawLine({
+          p1: k.vec2(a.x, a.y),
+          p2: k.vec2(b.x, b.y),
+          width: 2 + ratio * 10,
+          color: k.rgb(255, 244, 248),
+          opacity: ratio,
+        })
+      }
+    })
+
+    function handleCut(x0: number, y0: number, x1: number, y1: number) {
+      let cutNow = 0
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]
+        if (o.sliced) continue
+        if (!segHitsCircle(x0, y0, x1, y1, o.x, o.y, o.r + 12)) continue
+        o.sliced = true
+        o.sprite.destroy()
+        objs.splice(i, 1)
+
+        if (o.bad) {
+          lives--
+          combo = 0
+          sfx.hit()
+          screenFlash(k, session, pal.danger, 0.35, 14, 0.32)
+          spawnParticles(k, session, o.x, o.y, [255, 120, 60], 22, 280, 320, 8)
+          spawnRing(k, session, o.x, o.y, [255, 80, 100], 18, 92, 0.35, 5)
+          session.hitStop(0.06)
+          emitHud()
+          if (lives <= 0) {
+            session.lose(score, { maxCombo })
+            return
+          }
+          continue
+        }
+
+        cutNow++
+        sliceStreak++
+        score++
+        combo++
+        maxCombo = Math.max(maxCombo, combo)
+        sfx.slice()
+        spawnParticles(k, session, o.x, o.y, pal.accentRgb, 12, 220, 360, 6)
+        spawnRing(k, session, o.x, o.y, [255, 255, 255], 12, 50, 0.22, 3)
+        halves.push(
+          { x: o.x - 6, y: o.y, vx: o.vx - 90, vy: -120, rot: 0, vr: -240, life: 0.55, color: [244, 63, 94] },
+          { x: o.x + 6, y: o.y, vx: o.vx + 90, vy: -120, rot: 0, vr: 240, life: 0.55, color: [255, 120, 140] },
+        )
+        if (sliceStreak >= 2) {
           score++
-          renderHud()
-          const cx = f.pos.x
-          const cy = f.pos.y
-          f.destroy()
-          const pop = k.add([
-            k.circle(12),
-            k.pos(cx, cy),
-            k.anchor('center'),
-            k.color(...theme.primary),
-            k.opacity(1),
-            k.scale(1),
-            k.z(20),
-            TAG,
-          ])
-          k.tween(1, 0, 0.2, (v) => {
-            pop.opacity = v
-            ;(pop as any).scale = k.vec2(1 + (1 - v), 1 + (1 - v))
-          })
-          k.wait(0.22, () => {
-            if (pop.exists()) pop.destroy()
-          })
+          popupText(k, session, o.x, o.y - 24, `COMBO x${sliceStreak}!`, [250, 204, 21], 17, 50)
+          sfx.bonus()
+        } else {
+          popupText(k, session, o.x, o.y - 18, '+1', [255, 240, 244], 18)
+        }
+        emitHud()
+      }
+      if (cutNow > 0) session.shake(Math.min(7, cutNow * 3))
+    }
+
+    session.onTick((dt) => {
+      for (let i = trail.length - 1; i >= 0; i--) {
+        trail[i].life -= dt
+        if (trail[i].life <= 0) trail.splice(i, 1)
+      }
+      for (let i = halves.length - 1; i >= 0; i--) {
+        const h = halves[i]
+        h.life -= dt
+        h.vy += GRAVITY * dt
+        h.x += h.vx * dt
+        h.y += h.vy * dt
+        if (h.life <= 0) halves.splice(i, 1)
+      }
+    })
+
+    session.onUpdate((dt) => {
+      spawnT -= dt
+      if (spawnT <= 0) {
+        const count = 1 + (score >= 6 ? 1 : 0) + (score >= 16 && k.rand(0, 1) < 0.5 ? 1 : 0)
+        for (let i = 0; i < count; i++) {
+          const isBomb = score >= 3 && k.rand(0, 1) < Math.min(0.28, 0.1 + score * 0.008)
+          spawnToss(isBomb)
+        }
+        spawnT = Math.max(0.75, 1.55 - score * 0.028)
+      }
+
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]
+        o.vy += GRAVITY * dt
+        o.x += o.vx * dt
+        o.y += o.vy * dt
+        o.rot += o.vr * dt
+        o.sprite.pos.x = o.x
+        o.sprite.pos.y = o.y
+        o.sprite.angle = o.rot
+
+        if (o.vy > 0 && o.y > H + 56) {
+          o.sprite.destroy()
+          objs.splice(i, 1)
+          if (!o.bad) {
+            lives--
+            combo = 0
+            sfx.miss()
+            screenFlash(k, session, pal.danger, 0.18, 6, 0.22)
+            emitHud()
+            if (lives <= 0) {
+              session.lose(score, { maxCombo })
+              return
+            }
+          }
         }
       }
-    }
+    })
 
     const input = createGameInput(k)
     input.onPress((p) => {
-      if (over) return
-      dragging = true
-      dragFrom = { x: p.x, y: p.y }
-    })
-    input.onMove((p) => {
-      if (!dragging || !dragFrom || over) return
-      slashFruits(dragFrom.x, dragFrom.y, p.x, p.y)
-      dragFrom = { x: p.x, y: p.y }
-    })
-    input.onRelease((p) => {
-      if (!dragging || !dragFrom || over) {
-        dragging = false
-        dragFrom = null
+      if (session.phase === 'ready') {
+        session.start()
         return
       }
-      const len = Math.hypot(p.x - dragFrom.x, p.y - dragFrom.y)
+      if (session.phase !== 'playing') return
+      dragging = true
+      sliceStreak = 0
+      lastPos = p
+      trail.push({ x: p.x, y: p.y, life: 0.2 })
+    })
+    input.onMove((p) => {
+      if (!dragging || !lastPos || session.phase !== 'playing') return
+      trail.push({ x: p.x, y: p.y, life: 0.2 })
+      if (trail.length > 22) trail.shift()
+      handleCut(lastPos.x, lastPos.y, p.x, p.y)
+      lastPos = p
+    })
+    input.onRelease(() => {
       dragging = false
-      if (len >= 28) slashFruits(dragFrom.x, dragFrom.y, p.x, p.y)
-      dragFrom = null
+      lastPos = null
+      sliceStreak = 0
     })
 
-    const slashDraw = k.onDraw(() => {
-      if (!slash) return
-      k.drawLine({
-        p1: k.vec2(slash.x0, slash.y0),
-        p2: k.vec2(slash.x1, slash.y1),
-        width: 6,
-        color: k.rgb(...theme.primary),
-      })
-    })
-
-    const update = k.onUpdate(() => {
-      if (over) return
-      if (slash) {
-        slash.life -= k.dt()
-        if (slash.life <= 0) slash = null
-      }
-      spawnT -= k.dt()
-      if (spawnT <= 0) {
-        spawn()
-        if (score >= 10) spawn()
-        spawnT = Math.max(0.35, 0.85 - score * 0.025)
-      }
-    })
-
-    renderHud()
-
-    return () => {
+    session.onCleanup(() => {
       input.cancel()
-      slashDraw.cancel()
-      update.cancel()
       k.destroyAll(TAG)
-      resetBackground(k)
-    }
+    })
+
+    emitHud()
   },
 }

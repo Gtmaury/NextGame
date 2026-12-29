@@ -1,179 +1,213 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
+import { sfx } from '../runtime/audio'
 import { loadGameSprites } from './assets'
-import { burst, alarm } from './fx'
-import { applyBackground, makeHud, resetBackground } from './hud'
+import { getCatalogEntry } from './catalog'
+import { addBackdropGlow, popupText, screenFlash, spawnParticles, spawnRing } from './fx'
 import { createGameInput } from './input'
-import { getTheme } from './themes'
+
+interface FallItem {
+  kind: 'fruit' | 'star' | 'bomb'
+  x: number
+  y: number
+  vy: number
+  phase: number
+  age: number
+  sprite: any
+}
 
 export const game: MiniGameDef = {
   id: 'catch',
-  title: 'Atrapa la fruta',
-  thumbnail: '🍓',
-  lifeModel: 'retry',
-  initialLives: 3,
+  sprites: ['catch-paddle', 'catch-fruit', 'catch-bomb', 'stars-star'],
   async preload(k) {
     await loadGameSprites(k, game.id)
   },
-  mount(k, cb) {
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
     const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
+    const W = session.width
+    const H = session.height
+    const PADDLE_Y = H - 86
+    const PADDLE_HALF = 46
+    k.setBackground(...pal.bg)
 
-    const W = k.width()
-    const H = k.height()
-    let level = 1
-    let goal = 8
+    addBackdropGlow(k, session, pal.accentRgb, W / 2, H * 0.62, 230, 0.08)
+
+    let lives = entry.initialLives
     let score = 0
-    let lives = game.initialLives
-    let over = false
-    let spawnT = 1
-
-    k.add([
-      k.rect(W, 90),
-      k.pos(0, 0),
-      k.color(40, 20, 50),
-      k.opacity(0.45),
-      k.z(0),
-      TAG,
-    ])
+    let combo = 0
+    let maxCombo = 0
+    let spawnT = 0.45
+    let paddleX = W / 2
+    let lastPaddleX = W / 2
+    const items: FallItem[] = []
 
     const paddle = k.add([
       k.sprite('catch-paddle'),
-      k.scale(1.15),
-      k.pos(W / 2, H - 70),
-      k.area(),
+      k.pos(paddleX, PADDLE_Y),
       k.anchor('center'),
+      k.scale(1.05),
+      k.rotate(0),
       k.z(10),
-      'paddle',
       TAG,
     ])
 
-    const hud = makeHud(k, TAG, theme)
-
-    function renderHud() {
-      hud.set({ lives, label: hudLv(level), score: hudPts(score) })
+    function emitHud() {
+      session.hud({
+        lives,
+        maxLives: entry.initialLives,
+        score,
+        combo,
+        level: 1 + Math.floor(score / 10),
+      })
     }
 
-    function gameOver() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function miss() {
-      if (over) return
-      lives--
-      renderHud()
-      if (lives <= 0) gameOver()
-    }
-
-    function nextLevel() {
-      level++
-      goal = Math.round(goal * 1.5)
-    }
-
-    function bombPenalty(f: any) {
-      if (over) return
-      lives--
-      renderHud()
-      burst(k, TAG, 'catch-fruit', f.pos.x, f.pos.y, 0.85, 360, [235, 70, 105])
-      f.destroy()
-      alarm(k, TAG, 12)
-      if (lives <= 0) gameOver()
-    }
-
-    function spawn(bad: boolean) {
-      const f = k.add([
-        k.sprite('catch-fruit'),
-        k.scale(0.85),
-        k.rotate(0),
-        bad ? k.color(235, 70, 105) : k.color(255, 255, 255),
-        k.pos(k.rand(40, W - 40), -40),
-        k.area(),
+    function spawnItem(kind: FallItem['kind']) {
+      const spName = kind === 'bomb' ? 'catch-bomb' : kind === 'star' ? 'stars-star' : 'catch-fruit'
+      const x = k.rand(42, W - 42)
+      const sp = k.add([
+        k.sprite(spName),
+        k.pos(x, session.playTop - 20),
         k.anchor('center'),
-        bad ? 'bad-fruit' : 'fruit',
+        k.scale(kind === 'star' ? 0.48 : 0.56),
+        k.rotate(0),
+        k.z(6),
         TAG,
       ])
-      const wind = Math.min(140, (level - 1) * 25)
-      const phase = k.rand(0, Math.PI * 2)
-      let age = 0
-      f.onUpdate(() => {
-        age += k.dt()
-        const s = 0.85 * Math.min(1, age / 0.15)
-        f.scale = k.vec2(s, s)
-        f.angle = Math.sin(age * (bad ? 8 : 5) + phase) * (bad ? 25 : 12)
-        f.pos.x += Math.sin(age * 2.2 + phase) * wind * k.dt()
-        f.pos.x = Math.max(24, Math.min(W - 24, f.pos.x))
-      })
-      let caught = false
-      f.onCollide('paddle', () => {
-        if (over || caught) return
-        caught = true
-        if (bad) {
-          bombPenalty(f)
-          return
-        }
-        score++
-        if (score >= goal) nextLevel()
-        renderHud()
-        burst(k, TAG, 'catch-fruit', f.pos.x, f.pos.y, 0.85)
-        f.destroy()
-        paddle.scale = k.vec2(1.32, 1.0)
-        k.tween(k.vec2(1.32, 1.0), k.vec2(1.15, 1.15), 0.15, (v) => {
-          paddle.scale = v
-        })
+      const level = 1 + Math.floor(score / 10)
+      items.push({
+        kind,
+        x,
+        y: session.playTop - 20,
+        vy: Math.min(480, 210 + level * 26) * k.rand(0.9, 1.15),
+        phase: k.rand(0, Math.PI * 2),
+        age: 0,
+        sprite: sp,
       })
     }
 
-    function spawnWave() {
-      const n = 1 + Math.min(2, Math.floor((level - 1) / 4))
-      const badChance = level >= 3 ? Math.min(0.45, 0.15 + level * 0.04) : 0
-      for (let i = 0; i < n; i++) spawn(k.rand(0, 1) < badChance)
-    }
+    // Subtle ground danger glow line
+    session.onDraw(() => {
+      k.drawLine({
+        p1: k.vec2(20, H - 36),
+        p2: k.vec2(W - 20, H - 36),
+        width: 2,
+        color: k.rgb(...pal.danger),
+        opacity: 0.25,
+      })
+    })
 
     const input = createGameInput(k)
 
-    const update = k.onUpdate(() => {
-      if (over) return
-      const half = W * 0.15
-      const dt = k.dt()
-      if (input.isKeyDown('arrowleft') || input.isKeyDown('a')) {
-        paddle.pos.x -= 520 * dt
-      } else if (input.isKeyDown('arrowright') || input.isKeyDown('d')) {
-        paddle.pos.x += 520 * dt
-      } else {
-        paddle.pos.x = input.pos().x
+    session.onTick((dt) => {
+      // Clean dual-mode input: releasing arrow keys NEVER snaps back to mouse!
+      lastPaddleX = paddleX
+      if (input.device === 'keyboard') {
+        if (input.isKeyDown('arrowleft') || input.isKeyDown('a')) paddleX -= 540 * dt
+        if (input.isKeyDown('arrowright') || input.isKeyDown('d')) paddleX += 540 * dt
+      } else if (input.hasPointer) {
+        const target = input.pos().x
+        paddleX += (target - paddleX) * Math.min(1, dt * 22)
       }
-      paddle.pos.x = Math.max(half, Math.min(W - half, paddle.pos.x))
+      paddleX = Math.max(PADDLE_HALF, Math.min(W - PADDLE_HALF, paddleX))
+      paddle.pos.x = paddleX
+      paddle.angle = Math.max(-12, Math.min(12, (paddleX - lastPaddleX) * 1.1))
+      paddle.scale.x += (1.05 - paddle.scale.x) * Math.min(1, dt * 12)
+      paddle.scale.y += (1.05 - paddle.scale.y) * Math.min(1, dt * 12)
+    })
 
-      spawnT -= k.dt()
+    session.onUpdate((dt) => {
+      const level = 1 + Math.floor(score / 10)
+      const wind = Math.min(90, (level - 1) * 18)
+
+      spawnT -= dt
       if (spawnT <= 0) {
-        spawnWave()
-        spawnT = Math.max(0.25, 0.9 - (level - 1) * 0.1)
+        const roll = k.rand(0, 1)
+        const bombChance = level >= 2 ? Math.min(0.32, 0.14 + level * 0.025) : 0.06
+        if (roll < bombChance) spawnItem('bomb')
+        else if (roll > 0.9) spawnItem('star')
+        else spawnItem('fruit')
+        spawnT = Math.max(0.38, 0.9 - level * 0.06)
       }
 
-      const speed = Math.min(150 + (level - 1) * 45, 640)
-      for (const f of k.get('fruit') as any[]) {
-        f.pos.y += speed * k.dt()
-        if (f.pos.y > H + 24) {
-          f.destroy()
-          miss()
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i]
+        it.age += dt
+        it.y += it.vy * dt
+        it.x += Math.sin(it.age * 2.4 + it.phase) * wind * dt
+        it.x = Math.max(28, Math.min(W - 28, it.x))
+        it.sprite.pos.x = it.x
+        it.sprite.pos.y = it.y
+        it.sprite.angle = it.kind === 'star' ? it.age * 160 : Math.sin(it.age * 6 + it.phase) * 16
+
+        // Catch check with forgiving paddle width
+        const hitX = Math.abs(it.x - paddleX) <= PADDLE_HALF + 16
+        const hitY = Math.abs(it.y - PADDLE_Y) <= 30
+        if (hitX && hitY) {
+          it.sprite.destroy()
+          items.splice(i, 1)
+          if (it.kind === 'bomb') {
+            lives--
+            combo = 0
+            sfx.hit()
+            screenFlash(k, session, pal.danger, 0.34, 12, 0.3)
+            spawnParticles(k, session, it.x, it.y, [255, 110, 60], 18, 250, 320, 7)
+            session.hitStop(0.05)
+            emitHud()
+            if (lives <= 0) {
+              session.lose(score, { maxCombo })
+              return
+            }
+            continue
+          }
+
+          const pts = it.kind === 'star' ? 3 : 1
+          score += pts
+          combo++
+          maxCombo = Math.max(maxCombo, combo)
+          paddle.scale = k.vec2(1.24, 0.88)
+          if (it.kind === 'star') {
+            sfx.bonus()
+            spawnRing(k, session, it.x, it.y, [250, 204, 21], 14, 54, 0.28, 3)
+            popupText(k, session, it.x, it.y - 24, '+3', [250, 204, 21], 20)
+          } else {
+            sfx.score(combo)
+            spawnParticles(k, session, it.x, it.y, pal.accentRgb, 8, 160, 260, 5)
+            popupText(k, session, it.x, it.y - 20, combo >= 5 ? `+1 x${combo}` : '+1', [255, 224, 236], 17)
+          }
+          emitHud()
+          continue
         }
-      }
-      for (const f of k.get('bad-fruit') as any[]) {
-        f.pos.y += speed * k.dt()
-        if (f.pos.y > H + 24) f.destroy()
+
+        // Missed item
+        if (it.y > H - 24) {
+          it.sprite.destroy()
+          items.splice(i, 1)
+          if (it.kind !== 'bomb') {
+            lives--
+            combo = 0
+            sfx.miss()
+            screenFlash(k, session, pal.danger, 0.2, 6, 0.22)
+            popupText(k, session, it.x, H - 56, 'MISS', pal.danger, 14, 24)
+            emitHud()
+            if (lives <= 0) {
+              session.lose(score, { maxCombo })
+              return
+            }
+          }
+        }
       }
     })
 
-    renderHud()
+    input.onPress(() => {
+      if (session.phase === 'ready') session.start()
+    })
 
-    return () => {
+    session.onCleanup(() => {
       input.cancel()
-      update.cancel()
       k.destroyAll(TAG)
-      resetBackground(k)
-    }
+    })
+
+    emitHud()
   },
 }

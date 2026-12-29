@@ -45,131 +45,179 @@ export function subscribeLocale(fn: () => void) {
 
 const GAMES = {
   catch: {
-    en: { title: 'Catch the fruit', hint: 'Move the mouse or use ← →' },
-    es: { title: 'Atrapa la fruta', hint: 'Mueve el ratón o usa ← →' },
+    en: { title: 'Catch', tagline: 'Grab fruit, dodge bombs', hint: 'Drag or use ← →' },
+    es: { title: 'Atrapa', tagline: 'Atrapa fruta, evita bombas', hint: 'Arrastra o usa ← →' },
   },
   tapdot: {
-    en: { title: 'Tap the dot', hint: 'Click or tap the dot in time' },
-    es: { title: 'Toca el punto', hint: 'Clic o toca el punto a tiempo' },
+    en: { title: 'Tap Dot', tagline: 'Hit targets, skip red X', hint: 'Tap fast before the ring closes' },
+    es: { title: 'Toca Punto', tagline: 'Toca los blancos, evita la X', hint: 'Toca antes de que cierre el aro' },
   },
   race: {
-    en: { title: 'Time trial', hint: 'Click the targets fast' },
-    es: { title: 'Contrarreloj', hint: 'Clic rápido en los blancos' },
+    en: { title: 'Blitz', tagline: 'Multi-target frenzy rush', hint: 'Clear targets to build frenzy' },
+    es: { title: 'Ráfaga', tagline: 'Frenesí de blancos múltiples', hint: 'Acierta rápido para frenesí' },
   },
   dodge: {
-    en: { title: 'Dodge', hint: 'Move the mouse or use ← →' },
-    es: { title: 'Esquiva', hint: 'Mueve el ratón o usa ← →' },
+    en: { title: 'Dodge', tagline: 'Weave past falling hazards', hint: 'Drag or use ← → · graze for bonus' },
+    es: { title: 'Esquiva', tagline: 'Evita los peligros que caen', hint: 'Arrastra o usa ← → · roza para bonus' },
   },
   jump: {
-    en: { title: 'Jump', hint: 'Click or space to jump · hold to rise' },
-    es: { title: 'Salto', hint: 'Clic o espacio para saltar · mantén para subir' },
+    en: { title: 'Jump', tagline: 'Leap gaps & hover across', hint: 'Tap or Space · hold to thrust' },
+    es: { title: 'Salto', tagline: 'Salta huecos y planea', hint: 'Toca o Espacio · mantén para subir' },
   },
   balance: {
-    en: { title: 'Balance', hint: 'Hold click or space to balance' },
-    es: { title: 'Equilibrio', hint: 'Mantén clic o espacio para equilibrar' },
+    en: { title: 'Balance', tagline: 'Hold needle in the zone', hint: 'Hold click or Space to push right' },
+    es: { title: 'Equilibrio', tagline: 'Mantén la aguja en la zona', hint: 'Mantén clic o Espacio para empujar' },
   },
   stars: {
-    en: { title: 'Stars', hint: 'Click the gold ones, skip the red' },
-    es: { title: 'Estrellas', hint: 'Clic en las doradas, evita las rojas' },
+    en: { title: 'Stars', tagline: 'Catch gold, skip rocks', hint: 'Tap gold stars · skip red hazards' },
+    es: { title: 'Estrellas', tagline: 'Atrapa estrellas, evita rocas', hint: 'Toca las doradas · evita las rojas' },
   },
   slice: {
-    en: { title: 'Slice', hint: 'Drag the mouse to cut' },
-    es: { title: 'Corte', hint: 'Arrastra el ratón para cortar' },
+    en: { title: 'Slice', tagline: 'Slash arcs, dodge bombs', hint: 'Swipe through fruit for combos' },
+    es: { title: 'Corte', tagline: 'Corta frutas, evita bombas', hint: 'Desliza sobre frutas para combos' },
   },
   stack: {
-    en: { title: 'Tower', hint: 'Click or space to stack' },
-    es: { title: 'Torre', hint: 'Clic o espacio para apilar' },
+    en: { title: 'Tower', tagline: 'Drop slabs with precision', hint: 'Tap or Space to lock block' },
+    es: { title: 'Torre', tagline: 'Apila bloques con precisión', hint: 'Toca o Espacio para fijar' },
   },
   memory: {
-    en: { title: 'Memory', hint: 'Click the pads · 1–4' },
-    es: { title: 'Memoria', hint: 'Clic en las teclas · 1-4' },
+    en: { title: 'Memory', tagline: 'Repeat the glowing tones', hint: 'Tap pads or press 1–4 / QWAS' },
+    es: { title: 'Memoria', tagline: 'Repite los tonos y luces', hint: 'Toca o usa 1–4 / QWAS' },
   },
   flap: {
-    en: { title: 'Flap', hint: 'Click or space to flap' },
-    es: { title: 'Aleteo', hint: 'Clic o espacio para aletear' },
+    en: { title: 'Flap', tagline: 'Thread the pipe gaps', hint: 'Tap or Space to flap' },
+    es: { title: 'Aleteo', tagline: 'Cruza entre las tuberías', hint: 'Toca o Espacio para volar' },
   },
   swipe: {
-    en: { title: 'Lanes', hint: 'Drag or use ← →' },
-    es: { title: 'Carriles', hint: 'Arrastra o usa ← →' },
+    en: { title: 'Lanes', tagline: 'Weave through 3 lanes', hint: 'Tap side, swipe, or ← →' },
+    es: { title: 'Carriles', tagline: 'Esquiva conos en 3 carriles', hint: 'Toca lado, desliza o ← →' },
   },
   hold: {
-    en: { title: 'Charge', hint: 'Hold click or space · release to fire' },
-    es: { title: 'Carga', hint: 'Mantén clic o espacio · suelta para lanzar' },
+    en: { title: 'Charge', tagline: 'Arc shots into the bullseye', hint: 'Hold to aim · release to fire' },
+    es: { title: 'Carga', tagline: 'Lanza en arco al blanco', hint: 'Mantén para apuntar · suelta' },
+  },
+  snake: {
+    en: { title: 'Snake', tagline: 'Eat apples, grow longer', hint: 'Swipe, tap side, or ← ↑ ↓ →' },
+    es: { title: 'Serpiente', tagline: 'Come manzanas y crece', hint: 'Desliza, toca o usa ← ↑ ↓ →' },
+  },
+  bricks: {
+    en: { title: 'Bricks', tagline: 'Smash waves of neon bricks', hint: 'Drag or use ← → to bounce' },
+    es: { title: 'Ladrillos', tagline: 'Rompe bloques de neón', hint: 'Arrastra o usa ← →' },
   },
 } as const
 
 export type GameId = keyof typeof GAMES
 
+const CATEGORIES = {
+  all: { en: 'All', es: 'Todos' },
+  fav: { en: 'Saved', es: 'Guardados' },
+  reflex: { en: 'Reflex', es: 'Reflejos' },
+  action: { en: 'Action', es: 'Acción' },
+  timing: { en: 'Timing', es: 'Ritmo' },
+  memory: { en: 'Memory', es: 'Memoria' },
+  precision: { en: 'Precision', es: 'Precisión' },
+} as const
+
 const ui = {
   en: {
-    tabPlay: 'Play',
+    tabPlay: 'Arcade',
     tabSaved: 'Saved',
     tabScores: 'Records',
-    attemptsAria: 'Attempts left',
-    attemptsInfinite: '∞ tries',
-    donate: 'Donate',
-    donateCopy: 'Copy',
-    donateCopied: 'Copied',
+    donate: 'Support',
+    donateTitle: 'Support NextGame',
+    donateCopy: 'Copy email',
+    donateCopied: 'Copied!',
     play: 'Play',
-    save: 'Save',
+    save: 'Save game',
     saved: 'Saved',
     remove: 'Remove',
-    feedHint: 'swipe ↑↓ · tap to play',
-    emptySavedTitle: 'Nothing saved',
-    emptySavedBody: 'Save a game from the feed to see it here.',
+    feedHint: 'Swipe ↑↓ for next',
+    random: 'Random',
+    emptySavedTitle: 'No saved games',
+    emptySavedBody: 'Tap the heart on any game to pin it here for instant access.',
     emptyScoresTitle: 'No records yet',
-    emptyScoresBody: 'Play a round to log your first score.',
+    emptyScoresBody: 'Play a round to earn medals and track your high scores.',
+    resetScores: 'Reset records',
+    resetConfirm: 'Tap again to clear',
+    totalScore: 'Total',
+    gamesCount: '15 games',
+    best: 'Best',
+    newBadge: 'NEW',
+    freePlay: 'Free play',
     close: 'Close',
-    youLost: 'You lost',
+    pause: 'Pause',
+    resume: 'Resume',
+    pausedTitle: 'Paused',
+    restart: 'Restart',
+    tapToStart: 'Tap or press Space',
+    youLost: 'Game Over',
+    newRecord: 'New Record!',
     score: 'Score',
-    highScore: 'Record',
-    attempts: 'Attempts',
-    continueInfinite: 'Continue (∞)',
-    continueOne: 'Continue (1 try)',
+    highScore: 'Best',
+    maxCombo: 'Max combo',
+    playAgain: 'Play Again',
     exit: 'Exit',
-    watchAd: 'Watch an ad',
-    watchAdBody: 'Watch a short ad to get 1 try back and keep playing.',
-    continuePlus: 'Continue (+1 try)',
-    cancel: 'Cancel',
-    wait: 'Wait a moment',
-    waitBody: 'Browse other minigames while you recover a try.',
-    game: 'Game',
-    lang: 'Language',
+    mute: 'Mute audio',
+    unmute: 'Unmute audio',
+    watchPhase: 'WATCH',
+    repeatPhase: 'REPEAT',
+    levelShort: 'LV',
+    roundShort: 'R',
+    medalBronze: 'Bronze',
+    medalSilver: 'Silver',
+    medalGold: 'Gold',
+    langToggle: 'Switch language',
+    controls: 'Controls',
   },
   es: {
-    tabPlay: 'Jugar',
+    tabPlay: 'Arcade',
     tabSaved: 'Guardados',
     tabScores: 'Récords',
-    attemptsAria: 'Intentos disponibles',
-    attemptsInfinite: '∞ intentos',
-    donate: 'Donar',
-    donateCopy: 'Copiar',
-    donateCopied: 'Copiado',
+    donate: 'Apoyar',
+    donateTitle: 'Apoya NextGame',
+    donateCopy: 'Copiar correo',
+    donateCopied: '¡Copiado!',
     play: 'Jugar',
-    save: 'Guardar',
+    save: 'Guardar juego',
     saved: 'Guardado',
     remove: 'Quitar',
-    feedHint: 'desliza ↑↓ · toca para jugar',
+    feedHint: 'Desliza ↑↓ para cambiar',
+    random: 'Aleatorio',
     emptySavedTitle: 'Sin guardados',
-    emptySavedBody: 'Guarda un juego desde el feed para verlo aquí.',
-    emptyScoresTitle: 'Sin récords',
-    emptyScoresBody: 'Juega una partida para registrar tu primera puntuación.',
+    emptySavedBody: 'Toca el corazón en cualquier juego para fijarlo aquí.',
+    emptyScoresTitle: 'Sin récords aún',
+    emptyScoresBody: 'Juega una partida para ganar medallas y registrar puntajes.',
+    resetScores: 'Borrar récords',
+    resetConfirm: 'Toca de nuevo para confirmar',
+    totalScore: 'Total',
+    gamesCount: '15 juegos',
+    best: 'Récord',
+    newBadge: 'NUEVO',
+    freePlay: 'Juego libre',
     close: 'Cerrar',
-    youLost: 'Perdiste',
-    score: 'Puntuación',
-    highScore: 'Récord',
-    attempts: 'Intentos',
-    continueInfinite: 'Continuar (∞)',
-    continueOne: 'Continuar (1 intento)',
+    pause: 'Pausa',
+    resume: 'Seguir',
+    pausedTitle: 'En pausa',
+    restart: 'Reiniciar',
+    tapToStart: 'Toca o pulsa Espacio',
+    youLost: 'Fin del juego',
+    newRecord: '¡Nuevo récord!',
+    score: 'Puntos',
+    highScore: 'Mejor',
+    maxCombo: 'Combo máx',
+    playAgain: 'Jugar otra vez',
     exit: 'Salir',
-    watchAd: 'Ver anuncio',
-    watchAdBody: 'Mira un breve anuncio para recuperar 1 intento y seguir jugando.',
-    continuePlus: 'Continuar (+1 intento)',
-    cancel: 'Cancelar',
-    wait: 'Espera un momento',
-    waitBody: 'Descubre otros minijuegos mientras recuperas un intento.',
-    game: 'Juego',
-    lang: 'Idioma',
+    mute: 'Silenciar',
+    unmute: 'Activar sonido',
+    watchPhase: 'OBSERVA',
+    repeatPhase: 'REPITE',
+    levelShort: 'NV',
+    roundShort: 'R',
+    medalBronze: 'Bronce',
+    medalSilver: 'Plata',
+    medalGold: 'Oro',
+    langToggle: 'Cambiar idioma',
+    controls: 'Controles',
   },
 } as const
 
@@ -179,37 +227,21 @@ export function t(key: UiKey): string {
   return ui[current][key]
 }
 
+export function categoryLabel(key: keyof typeof CATEGORIES): string {
+  return CATEGORIES[key][current]
+}
+
 export function gameTitle(id: string): string {
   const entry = GAMES[id as GameId]
   return entry ? entry[current].title : id
 }
 
+export function gameTagline(id: string): string {
+  const entry = GAMES[id as GameId]
+  return entry ? entry[current].tagline : ''
+}
+
 export function gameHint(id: string): string {
   const entry = GAMES[id as GameId]
   return entry ? entry[current].hint : ''
-}
-
-export function hudLv(n: number): string {
-  return current === 'es' ? `Nv ${n}` : `Lv ${n}`
-}
-
-export function hudPts(n: number): string {
-  return `${n} pts`
-}
-
-export function hudRound(n: number): string {
-  return current === 'es' ? `Ronda ${n}` : `Round ${n}`
-}
-
-export function recordLabel(n: number): string {
-  return current === 'es' ? `Récord: ${n}` : `Record: ${n}`
-}
-
-export function attemptsCount(n: number): string {
-  return current === 'es' ? `⚡ ${n}` : `⚡ ${n}`
-}
-
-export function savedLabel(saved: boolean): string {
-  if (saved) return current === 'es' ? '✓ Guardado' : '✓ Saved'
-  return current === 'es' ? '🔖 Guardar' : '🔖 Save'
 }

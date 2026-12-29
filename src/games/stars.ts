@@ -1,283 +1,204 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
+import { sfx } from '../runtime/audio'
 import { loadGameSprites } from './assets'
-import { burst, alarm } from './fx'
-import { applyBackground, makeHud, resetBackground } from './hud'
+import { getCatalogEntry } from './catalog'
+import { addStarfield, popupText, screenFlash, spawnParticles, spawnRing } from './fx'
 import { createGameInput, dist } from './input'
-import { getTheme } from './themes'
+
+interface SpaceObj {
+  kind: 'star' | 'bonus' | 'hazard'
+  x: number
+  y: number
+  vx: number
+  vy: number
+  age: number
+  phase: number
+  sprite: any
+}
 
 export const game: MiniGameDef = {
   id: 'stars',
-  title: 'Estrellas',
-  thumbnail: '⭐',
-  lifeModel: 'time',
-  initialLives: 0,
+  sprites: ['stars-star', 'tapdot-skull'],
   async preload(k) {
     await loadGameSprites(k, game.id)
   },
-  mount(k, cb) {
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
     const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
+    const W = session.width
+    const H = session.height
+    const MAX_TIME = entry.startTime ?? 10
+    k.setBackground(...pal.bg)
 
-    const START_TIME = 8
+    addStarfield(k, session, [254, 240, 138], 32, 16)
+
     let score = 0
-    let remaining = START_TIME
-    let over = false
-    let spawnT = 0.5
     let combo = 0
-    let stars: any[] = []
-    let meteors: any[] = []
-    const bonusSet = new Set<any>()
+    let maxCombo = 0
+    let remaining = MAX_TIME
+    let spawnT = 0.4
+    const objs: SpaceObj[] = []
 
-    for (let i = 0; i < 28; i++) {
-      const size = k.rand(1.5, 3.5)
-      const base = k.rand(0.15, 0.45)
-      const phase = k.rand(0, Math.PI * 2)
-      const bgs = k.add([
-        k.circle(size),
-        k.color(...theme.primary),
-        k.opacity(base),
-        k.pos(k.rand(10, k.width() - 10), k.rand(80, k.height() - 10)),
-        k.anchor('center'),
-        k.z(0),
-        TAG,
-      ])
-      let t = phase
-      bgs.onUpdate(() => {
-        t += k.dt()
-        bgs.opacity = Math.max(0.05, base + Math.sin(t * 2) * 0.12)
-      })
-    }
-
-    const hud = makeHud(k, TAG, theme)
-
-    function renderHud() {
-      hud.set({
+    function emitHud() {
+      session.hud({
+        score,
+        combo,
+        level: 1 + Math.floor(score / 6),
         time: remaining,
-        label: `${hudLv(1 + Math.floor(score / 5))}${combo >= 3 ? ` (x${combo})` : ''}`,
-        score: hudPts(score),
+        maxTime: MAX_TIME,
       })
     }
 
-    function end() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function removeAt(arr: any[], o: any) {
-      const i = arr.indexOf(o)
-      if (i >= 0) arr.splice(i, 1)
-    }
-
-    /** Floating "+Xs / -Xs" clock feedback. */
-    function timePopup(x: number, y: number, text: string, color: [number, number, number]) {
-      const o = k.add([
-        k.text(text, { size: 18 }),
+    function spawnObj(kind: SpaceObj['kind']) {
+      const spd = Math.min(260, 98 + score * 4.5) * k.rand(0.88, 1.15) * (kind === 'bonus' ? 0.85 : 1)
+      const x = k.rand(46, W - 46)
+      const y = session.playTop - 22
+      const sp = k.add([
+        k.sprite(kind === 'hazard' ? 'tapdot-skull' : 'stars-star'),
         k.pos(x, y),
-        k.color(...color),
-        k.opacity(1),
         k.anchor('center'),
-        k.z(25),
-        'fx-pop',
-        TAG,
-      ])
-      k.tween(y, y - 40, 0.7, (v) => {
-        if (o.exists()) o.pos.y = v
-      })
-      k.tween(1, 0, 0.7, (v) => {
-        if (o.exists()) o.opacity = v
-      })
-      k.wait(0.72, () => {
-        if (o.exists()) o.destroy()
-      })
-    }
-
-    /**
-     * Falling object: golden star (catch it) or red meteor (avoid it).
-     * Golden stars may ambush from the sides as the game progresses;
-     * big bonus stars are worth extra time.
-     */
-    function spawnFalling(bad: boolean, bonus = false) {
-      const speed = Math.min(260, 90 + score * 6) * k.rand(0.85, 1.15) * (bonus ? 0.8 : 1)
-      const wind = Math.min(70, score * 2.5)
-      const phase = k.rand(0, Math.PI * 2)
-      const base = bad ? 0.8 : bonus ? 1.35 : 0.95
-      const sideChance = !bad && score >= 6 ? Math.min(0.45, 0.15 + (score - 6) * 0.03) : 0
-      const side = k.rand(0, 1) < sideChance
-      let vx: number
-      let vy: number
-      let x: number
-      let y: number
-      if (side) {
-        const dir = k.rand(0, 1) < 0.5 ? 1 : -1
-        const a = (k.rand(20, 45) * Math.PI) / 180
-        vx = dir * speed * Math.cos(a)
-        vy = speed * Math.sin(a)
-        x = dir > 0 ? -40 : k.width() + 40
-        y = k.rand(90, k.height() - 300)
-      } else {
-        vx = k.rand(-wind, wind)
-        vy = speed
-        x = k.rand(40, k.width() - 40)
-        y = -40
-      }
-      const o = k.add([
-        k.sprite('stars-star'),
-        k.scale(base),
-        k.opacity(1),
+        k.scale(kind === 'bonus' ? 0.72 : kind === 'hazard' ? 0.56 : 0.58),
         k.rotate(0),
-        bad ? k.color(235, 70, 105) : k.color(255, 255, 255),
-        k.pos(x, y),
-        k.area(),
-        k.anchor('center'),
-        k.z(6),
-        bad ? 'meteor' : 'fallstar',
+        k.z(kind === 'bonus' ? 9 : 7),
         TAG,
       ])
-      let age = 0
-      o.onUpdate(() => {
-        const dt = k.dt()
-        age += dt
-        o.pos.y += vy * dt
-        o.pos.x += vx * dt + Math.sin(age * 2 + phase) * 12 * dt
-        const entering = (o.pos.x < 30 && vx > 0) || (o.pos.x > k.width() - 30 && vx < 0)
-        if (!entering && (o.pos.x < 30 || o.pos.x > k.width() - 30)) {
-          vx *= -1
-          o.pos.x = Math.max(30, Math.min(k.width() - 30, o.pos.x))
-        }
-        o.angle += (bad ? -240 : 120) * dt
-        const s = Math.min(1, age / 0.12) * (base + Math.sin(age * 6) * 0.04 * base)
-        o.scale = k.vec2(s, s)
-        // golden star about to hit the ground: blinking last chance
-        if (!bad && o.pos.y > k.height() - 130) {
-          o.opacity = Math.sin(age * 22) > 0 ? 1 : 0.5
-        }
+      objs.push({
+        kind,
+        x, y,
+        vx: k.rand(-52, 52),
+        vy: spd,
+        age: 0,
+        phase: k.rand(0, Math.PI * 2),
+        sprite: sp,
       })
-      ;(bad ? meteors : stars).push(o)
-      if (bonus) {
-        bonusSet.add(o)
-        const ring = k.add([
-          k.circle(34),
-          k.outline(3, k.rgb(250, 204, 21)),
-          k.opacity(0.9),
-          k.scale(1),
-          k.pos(x, y),
-          k.anchor('center'),
-          k.z(5),
-          'bonus-ring',
-          TAG,
-        ])
-        let rt = 0
-        ring.onUpdate(() => {
-          if (!o.exists()) {
-            ring.destroy()
-            return
-          }
-          rt += k.dt()
-          ring.pos = o.pos
-          const rs = 1 + Math.sin(rt * 8) * 0.1
-          ring.scale = k.vec2(rs, rs)
+    }
+
+    // Hollow pulsing outline ring for bonus stars (FIXED: fill: false!)
+    session.onDraw(() => {
+      for (const o of objs) {
+        if (o.kind !== 'bonus') continue
+        const r = 34 + Math.sin(o.age * 9) * 5
+        k.drawCircle({
+          pos: k.vec2(o.x, o.y),
+          radius: r,
+          fill: false,
+          outline: { width: 3, color: k.rgb(250, 204, 21), opacity: 0.85 },
         })
       }
-    }
+    })
 
-    /** Wrong tap on a meteor: alarm + clock penalty. */
-    function wrongTap(m: any) {
-      if (over) return
-      burst(k, TAG, 'stars-star', m.pos.x, m.pos.y, 0.85, 360, [235, 70, 105])
-      m.destroy()
-      removeAt(meteors, m)
-      combo = 0
-      remaining = Math.max(0, remaining - 2)
-      timePopup(m.pos.x, Math.max(90, m.pos.y - 30), '-2s', [235, 70, 105])
-      renderHud()
-      alarm(k, TAG, 10)
-    }
+    session.onTick((dt) => {
+      if (session.phase === 'ready') {
+        for (const o of objs) o.sprite.angle += 60 * dt
+      }
+    })
 
-    const update = k.onUpdate(() => {
-      if (over) return
-      remaining -= k.dt()
-      renderHud()
+    session.onUpdate((dt) => {
+      remaining -= dt
       if (remaining <= 0) {
-        end()
+        remaining = 0
+        emitHud()
+        session.lose(score, { maxCombo })
         return
       }
 
-      spawnT -= k.dt()
+      spawnT -= dt
       if (spawnT <= 0) {
-        const badChance = score >= 4 ? Math.min(0.4, 0.15 + score * 0.02) : 0
-        const n = 1 + (score >= 12 ? 1 : 0) + (score >= 25 ? 1 : 0)
-        for (let i = 0; i < n; i++) {
-          const isBad = k.rand(0, 1) < badChance
-          spawnFalling(isBad, !isBad && score >= 2 && k.rand(0, 1) < 0.12)
+        const count = 1 + (score >= 10 ? 1 : 0)
+        for (let i = 0; i < count; i++) {
+          const hazardChance = score >= 3 ? Math.min(0.32, 0.14 + score * 0.01) : 0
+          const r = k.rand(0, 1)
+          if (r < hazardChance) spawnObj('hazard')
+          else if (r > 0.88) spawnObj('bonus')
+          else spawnObj('star')
         }
-        spawnT = Math.max(0.35, 1.1 - score * 0.025)
+        spawnT = Math.max(0.45, 1.0 - score * 0.02)
       }
 
-      // missed golden star hits the ground: -1s and combo reset
-      for (const s of [...stars]) {
-        if (s.pos.y > k.height() - 24) {
-          s.destroy()
-          removeAt(stars, s)
-          bonusSet.delete(s)
-          combo = 0
-          remaining = Math.max(0, remaining - 1)
-          timePopup(s.pos.x, k.height() - 60, '-1s', [235, 70, 105])
-          renderHud()
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]
+        o.age += dt
+        o.y += o.vy * dt
+        o.x += o.vx * dt + Math.sin(o.age * 2.4 + o.phase) * 14 * dt
+        if (o.x < 34 || o.x > W - 34) {
+          o.vx *= -1
+          o.x = Math.max(34, Math.min(W - 34, o.x))
+        }
+        o.sprite.pos.x = o.x
+        o.sprite.pos.y = o.y
+        o.sprite.angle += (o.kind === 'hazard' ? -150 : 110) * dt
+
+        if (o.y > H - 14) {
+          o.sprite.destroy()
+          objs.splice(i, 1)
+          if (o.kind !== 'hazard') {
+            combo = 0
+            remaining = Math.max(0, remaining - 0.8)
+            popupText(k, session, o.x, H - 52, '-0.8s', pal.danger, 15, 28)
+          }
         }
       }
-      for (const m of [...meteors]) {
-        if (m.pos.y > k.height() + 30) {
-          m.destroy()
-          removeAt(meteors, m)
-        }
-      }
+
+      emitHud()
     })
 
     const input = createGameInput(k)
     input.onPress((p) => {
-      if (over) return
-      for (const s of [...stars]) {
-        const isBonus = bonusSet.has(s)
-        if (dist(p, s.pos) < (isBonus ? 68 : 52)) {
-          bonusSet.delete(s)
-          burst(k, TAG, 'stars-star', s.pos.x, s.pos.y, isBonus ? 1.2 : 0.95, 720)
-          s.destroy()
-          removeAt(stars, s)
-          score++
+      if (session.phase === 'ready') {
+        session.start()
+        return
+      }
+      if (session.phase !== 'playing') return
+
+      // Always prioritize rewarding stars over nearby hazards when overlapping!
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]
+        if (o.kind === 'hazard') continue
+        const rad = o.kind === 'bonus' ? 62 : 52
+        if (dist(p, o) < rad) {
+          o.sprite.destroy()
+          objs.splice(i, 1)
+          const pts = o.kind === 'bonus' ? 3 : 1
+          score += pts
           combo++
-          const gain =
-            Math.max(0.7, 1.3 - score * 0.025) + Math.min(1, combo * 0.1) + (isBonus ? 2 : 0)
-          remaining = Math.min(remaining + gain, 15)
-          timePopup(
-            s.pos.x,
-            Math.max(90, s.pos.y - 30),
-            `+${gain.toFixed(1)}s`,
-            isBonus ? [255, 240, 120] : [250, 204, 21]
-          )
-          renderHud()
+          maxCombo = Math.max(maxCombo, combo)
+          const gain = o.kind === 'bonus' ? 2.6 : Math.min(1.5, 0.9 + combo * 0.05)
+          remaining = Math.min(MAX_TIME + 4, remaining + gain)
+          if (o.kind === 'bonus') sfx.bonus()
+          else sfx.score(combo)
+          spawnParticles(k, session, o.x, o.y, [250, 204, 21], o.kind === 'bonus' ? 16 : 10, 210, 180, 6)
+          spawnRing(k, session, o.x, o.y, [254, 240, 138], 14, 58, 0.25, 3)
+          popupText(k, session, o.x, o.y - 24, `+${gain.toFixed(1)}s`, [254, 240, 138], 17)
+          emitHud()
           return
         }
       }
-      for (const m of [...meteors]) {
-        if (dist(p, m.pos) < 44) {
-          wrongTap(m)
+
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]
+        if (o.kind !== 'hazard') continue
+        if (dist(p, o) < 44) {
+          o.sprite.destroy()
+          objs.splice(i, 1)
+          combo = 0
+          remaining = Math.max(0, remaining - 2)
+          sfx.hit()
+          screenFlash(k, session, pal.danger, 0.28, 10, 0.26)
+          spawnParticles(k, session, o.x, o.y, pal.danger, 14, 220, 260, 6)
+          popupText(k, session, o.x, o.y - 22, '-2s', pal.danger, 19)
+          emitHud()
           return
         }
       }
     })
 
-    renderHud()
-    spawnFalling(false)
-    spawnFalling(false)
-
-    return () => {
+    spawnObj('star')
+    spawnObj('star')
+    session.onCleanup(() => {
       input.cancel()
-      update.cancel()
       k.destroyAll(TAG)
-      resetBackground(k)
-    }
+    })
+    emitHud()
   },
 }

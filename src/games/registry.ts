@@ -1,5 +1,5 @@
 import type { MiniGameDef } from '../types'
-import { gameIds } from './meta'
+import { gameIds } from './catalog'
 
 const loaders: Record<string, () => Promise<MiniGameDef>> = {
   catch: () => import('./catch').then((m) => m.game),
@@ -15,12 +15,14 @@ const loaders: Record<string, () => Promise<MiniGameDef>> = {
   flap: () => import('./flap').then((m) => m.game),
   swipe: () => import('./swipe').then((m) => m.game),
   hold: () => import('./hold').then((m) => m.game),
+  snake: () => import('./snake').then((m) => m.game),
+  bricks: () => import('./bricks').then((m) => m.game),
 }
 
 export { gameIds }
 
 export function loadGame(id: string): Promise<MiniGameDef> {
   const loader = loaders[id]
-  if (!loader) return Promise.reject(new Error(`Juego desconocido: ${id}`))
+  if (!loader) return Promise.reject(new Error(`Unknown game: ${id}`))
   return loader()
 }

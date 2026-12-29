@@ -5,8 +5,13 @@ const loaded = new Set<string>()
 
 export async function preloadGame(id: string): Promise<void> {
   if (loaded.has(id)) return
-  loaded.add(id)
-  const def = await loadGame(id)
   const k = getKaplayInstance()
-  if (k) await def.preload(k)
+  if (!k) return // Do NOT mark as loaded if Kaplay canvas isn't ready yet!
+  loaded.add(id)
+  try {
+    const def = await loadGame(id)
+    await def.preload(k)
+  } catch {
+    loaded.delete(id)
+  }
 }

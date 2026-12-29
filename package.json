@@ -9,9 +9,14 @@
     "preview": "vite preview",
     "generate:sprites": "node scripts/generate-pixel-sprites.mjs",
     "generate:thumbs": "node scripts/generate-pixel-sprites.mjs --thumbs",
-    "install:sprites": "node scripts/install-sprites.mjs"
+    "install:sprites": "node scripts/install-sprites.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "kaplay": "^3001.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

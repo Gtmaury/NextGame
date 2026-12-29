@@ -1,292 +1,366 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
+import { sfx } from '../runtime/audio'
 import { loadGameSprites } from './assets'
-import { applyBackground, makeHud, resetBackground } from './hud'
+import { getCatalogEntry } from './catalog'
+import { popupText, screenFlash, spawnParticles, spawnRing } from './fx'
 import { createGameInput } from './input'
-import { getTheme } from './themes'
+
+interface Gap {
+  x: number
+  w: number
+  counted: boolean
+  fell: boolean
+}
+
+interface Coin {
+  x: number
+  y: number
+  taken: boolean
+}
 
 export const game: MiniGameDef = {
   id: 'jump',
-  title: 'Salto',
-  thumbnail: '🐤',
-  lifeModel: 'retry',
-  initialLives: 3,
+  sprites: ['jump-player', 'jump-ground', 'stars-star'],
   async preload(k) {
     await loadGameSprites(k, game.id)
   },
-  mount(k, cb) {
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
     const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
+    const W = session.width
+    const H = session.height
+    const GROUND_Y = H - 110
+    const PLAYER_X = W * 0.27
+    const PLAYER_HALF = 22
+    const FUEL_MAX = 1.2
+    const CEILING_Y = session.playTop + 34 // Safely BELOW DOM HUD!
+    k.setBackground(...pal.bg)
 
-    const W = k.width()
-    const H = k.height()
-    const GROUND_Y = H - 80
-    const PLAYER_SCALE = 0.95
-    let lives = game.initialLives
+    let lives = entry.initialLives
     let score = 0
-    let over = false
     let vy = 0
     let onGround = true
-    let scroll = 0
-    let nextGapAt = W * 0.7
-    let animT = 0
-    let landT = 0
-    let airT = 0
+    let coyoteT = 0
+    let bufferT = 0
     let holding = false
-    const FUEL_MAX = 1.3
     let fuel = FUEL_MAX
+    let scroll = 0
+    let nextGapAt = W * 0.92
+    let landSquash = 0
+    let animT = 0
 
-    k.add([
-      k.rect(W, H * 0.35),
-      k.pos(0, 0),
-      k.color(244, 114, 182),
-      k.opacity(0.12),
-      k.z(0),
-      TAG,
-    ])
-    k.add([
-      k.circle(48),
-      k.pos(W - 70, 110),
-      k.anchor('center'),
-      k.color(...theme.secondary),
-      k.opacity(0.35),
-      k.z(0),
-      TAG,
-    ])
-
-    // Ground floor: a single seamless tiled strip scrolling with the world
-    const probe = k.add([k.sprite('jump-ground'), k.pos(-300, -300), k.opacity(0), TAG])
-    const TILE_W = probe.width || 64
-    probe.destroy()
-    const ground = k.add([
-      k.sprite('jump-ground', { tiled: true, width: W + TILE_W }),
-      k.pos(0, GROUND_Y + 4),
-      k.anchor('topleft'),
-      k.z(2),
-      'ground-strip',
-      TAG,
-    ])
+    const gaps: Gap[] = []
+    const coins: Coin[] = []
 
     const player = k.add([
       k.sprite('jump-player'),
-      k.scale(PLAYER_SCALE),
-      k.opacity(1),
-      k.pos(W * 0.28, GROUND_Y - 28),
-      k.area(),
+      k.pos(PLAYER_X, GROUND_Y - PLAYER_HALF),
       k.anchor('center'),
-      k.z(10),
-      'jumper',
+      k.scale(0.62),
+      k.opacity(1),
+      k.z(12),
       TAG,
     ])
 
-    const gaps: { x: number; w: number; counted: boolean; fell: boolean }[] = []
+    const clouds = Array.from({ length: 5 }, (_, i) => ({
+      x: i * 120 + k.rand(0, 40),
+      y: k.rand(session.playTop + 35, 290),
+      w: k.rand(56, 100),
+      spd: k.rand(14, 28),
+    }))
 
     function addGap() {
-      const w = k.rand(70, Math.min(110 + score * 3, 240))
+      const w = k.rand(86, Math.min(200, 118 + score * 4))
       gaps.push({ x: nextGapAt, w, counted: false, fell: false })
-      const minGap = Math.max(150, 220 - score * 4)
-      const maxGap = Math.max(240, 320 - score * 5)
-      nextGapAt += k.rand(minGap, maxGap)
+      // Place an inviting coin arc above the gap!
+      if (k.rand(0, 1) < 0.8) {
+        coins.push({
+          x: nextGapAt + w / 2,
+          y: GROUND_Y - k.rand(95, 165),
+          taken: false,
+        })
+      }
+      const minDist = Math.max(195, 260 - score * 4)
+      const maxDist = Math.max(280, 360 - score * 5)
+      nextGapAt += k.rand(minDist, maxDist)
     }
-
     addGap()
     addGap()
 
-    const gapVisuals = new Map<{ x: number; w: number; counted: boolean; fell: boolean }, any>()
-    function syncGaps() {
-      for (const [gap, pit] of gapVisuals) {
-        if (!gaps.includes(gap)) {
-          pit.destroy()
-          gapVisuals.delete(gap)
-        }
+    function emitHud() {
+      session.hud({
+        lives,
+        maxLives: entry.initialLives,
+        score,
+        level: 1 + Math.floor(score / 6),
+      })
+    }
+
+    // Parallax sunset + clouds + crisp terrain platforms with edge caps + fuel meter underneath player
+    session.onDraw(() => {
+      // Sky sunset bands
+      k.drawRect({ pos: k.vec2(0, 0), width: W, height: 220, color: k.rgb(44, 22, 34), opacity: 0.45 })
+      k.drawCircle({ pos: k.vec2(W - 86, 185), radius: 52, color: k.rgb(251, 146, 60), opacity: 0.25 })
+      k.drawCircle({ pos: k.vec2(W - 86, 185), radius: 34, color: k.rgb(253, 224, 71), opacity: 0.42 })
+
+      // Drifting parallax clouds
+      for (const c of clouds) {
+        k.drawRect({
+          pos: k.vec2(c.x, c.y),
+          width: c.w,
+          height: 18,
+          radius: 9,
+          color: k.rgb(255, 232, 210),
+          opacity: 0.14,
+        })
       }
-      for (const g of gaps) {
-        const vx = g.x - scroll
-        if (vx + g.w < -40 || vx > W + 40) {
-          const pit = gapVisuals.get(g)
-          if (pit) {
-            pit.destroy()
-            gapVisuals.delete(g)
-          }
-          continue
-        }
-        let pit = gapVisuals.get(g)
-        if (!pit) {
-          pit = k.add([
-            k.rect(g.w, 52),
-            k.color(5, 2, 12),
-            k.pos(vx, GROUND_Y - 2),
-            k.anchor('topleft'),
-            k.z(3),
-            TAG,
-          ])
-          gapVisuals.set(g, pit)
-        }
-        pit.pos.x = vx
+
+      // Draw solid terrain segments between gaps
+      let segStart = -20
+      const visibleGaps = gaps
+        .map((g) => ({ sx: g.x - scroll, ex: g.x + g.w - scroll }))
+        .filter((g) => g.ex > -20 && g.sx < W + 20)
+        .sort((a, b) => a.sx - b.sx)
+
+      const drawSeg = (x0: number, x1: number) => {
+        if (x1 <= x0) return
+        const w = x1 - x0
+        // Dirt body
+        k.drawRect({
+          pos: k.vec2(x0, GROUND_Y + 12),
+          width: w,
+          height: H - GROUND_Y,
+          color: k.rgb(88, 56, 38),
+        })
+        // Deep shadow stripe
+        k.drawRect({
+          pos: k.vec2(x0, GROUND_Y + 34),
+          width: w,
+          height: H - GROUND_Y,
+          color: k.rgb(58, 36, 26),
+        })
+        // Top grass/amber lip
+        k.drawRect({
+          pos: k.vec2(x0, GROUND_Y),
+          width: w,
+          height: 16,
+          radius: 4,
+          color: k.rgb(245, 158, 11),
+          outline: { width: 2, color: k.rgb(42, 24, 14) },
+        })
       }
+
+      for (const g of visibleGaps) {
+        drawSeg(segStart, g.sx)
+        segStart = g.ex
+      }
+      drawSeg(segStart, W + 40)
+
+      // Coins above gaps
+      for (const c of coins) {
+        if (c.taken) continue
+        const cx = c.x - scroll
+        if (cx < -30 || cx > W + 30) continue
+        const bob = Math.sin(animT * 5 + c.x * 0.02) * 5
+        k.drawCircle({
+          pos: k.vec2(cx, c.y + bob),
+          radius: 13,
+          color: k.rgb(250, 204, 21),
+          outline: { width: 3, color: k.rgb(120, 53, 15) },
+        })
+        k.drawCircle({
+          pos: k.vec2(cx - 3, c.y + bob - 3),
+          radius: 4,
+          color: k.rgb(255, 255, 220),
+        })
+      }
+
+      // Clean fuel bar right near the bottom safe zone (NEVER hits top HUD!)
+      const barW = 140
+      k.drawRect({
+        pos: k.vec2(W / 2, H - 32),
+        width: barW + 8,
+        height: 14,
+        radius: 7,
+        anchor: 'center',
+        color: k.rgb(24, 16, 16),
+        outline: { width: 2, color: k.rgb(...pal.accentRgb) },
+      })
+      if (fuel > 0.02) {
+        k.drawRect({
+          pos: k.vec2(W / 2 - barW / 2, H - 32),
+          width: (fuel / FUEL_MAX) * barW,
+          height: 8,
+          radius: 4,
+          anchor: 'left',
+          color: k.rgb(...pal.accentRgb),
+        })
+      }
+    })
+
+    function isFootOverGap(px: number) {
+      // Forgiving foot width so ledges feel fair!
+      const footL = px - 10
+      const footR = px + 10
+      return gaps.some((g) => !g.fell && footL > g.x && footR < g.x + g.w)
     }
 
-    const hud = makeHud(k, TAG, theme)
-
-    // Thrust fuel meter (refills while on the ground)
-    k.add([
-      k.rect(104, 12),
-      k.pos(W / 2 - 52, 88),
-      k.color(10, 10, 22),
-      k.opacity(0.7),
-      k.outline(2, k.rgb(...theme.secondary)),
-      k.z(40),
-      TAG,
-    ])
-    const fuelFill = k.add([
-      k.rect(100, 8),
-      k.pos(W / 2 - 50, 92),
-      k.color(...theme.secondary),
-      k.z(41),
-      TAG,
-    ])
-
-    function renderHud() {
-      hud.set({ lives, label: hudLv(1 + Math.floor(score / 8)), score: hudPts(score) })
+    function doJump() {
+      onGround = false
+      coyoteT = 0
+      bufferT = 0
+      vy = -535
+      sfx.jump()
+      spawnParticles(k, session, PLAYER_X, GROUND_Y, [253, 224, 71], 6, 120, 220, 5)
     }
 
-    function end() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function fall() {
-      if (over) return
+    function fallOut() {
       lives--
-      renderHud()
+      emitHud()
+      sfx.hit()
+      screenFlash(k, session, pal.danger, 0.28, 10, 0.28)
       if (lives <= 0) {
-        end()
+        session.lose(score)
         return
       }
       vy = 0
       onGround = true
-      player.pos.y = GROUND_Y - 28
-      player.opacity = 0
-      k.tween(0, 1, 0.3, (v) => {
-        player.opacity = v
-      })
-      const px = player.pos.x + scroll
-      for (const g of gaps) {
-        if (g.x < px + 180) g.counted = true
-        if (px > g.x && px < g.x + g.w) g.fell = true
-      }
+      holding = false
       fuel = FUEL_MAX
-      airT = 0
+      player.pos.y = GROUND_Y - PLAYER_HALF
+      const px = PLAYER_X + scroll
+      for (const g of gaps) {
+        if (px + 180 > g.x) g.counted = true
+        if (px + 40 > g.x && px - 40 < g.x + g.w) g.fell = true
+      }
     }
 
-    const update = k.onUpdate(() => {
-      if (over) return
-      const speed = Math.min(180 + score * 10, 460)
-      scroll += speed * k.dt()
-      ground.pos.x -= speed * k.dt()
-      if (ground.pos.x <= -TILE_W) ground.pos.x += TILE_W
+    session.onTick((dt) => {
+      animT += dt
+      for (const c of clouds) {
+        c.x -= c.spd * dt
+        if (c.x + c.w < -20) c.x = W + 20
+      }
+      if (session.phase === 'ready') {
+        player.pos.y = GROUND_Y - PLAYER_HALF - Math.abs(Math.sin(animT * 6)) * 5
+      }
+    })
 
-      const px = player.pos.x + scroll
+    session.onUpdate((dt) => {
+      const speed = Math.min(440, 200 + score * 9)
+      scroll += speed * dt
+      const px = PLAYER_X + scroll
 
-      if (!onGround) {
-        airT += k.dt()
-        const thrusting = holding && airT > 0.05 && fuel > 0
-        if (thrusting) {
-          fuel = Math.max(0, fuel - k.dt())
-          vy -= 1900 * k.dt()
-          vy = Math.max(vy, -560)
-        } else {
-          vy += 1400 * k.dt()
+      if (bufferT > 0) bufferT -= dt
+
+      if (onGround) {
+        coyoteT = 0.1
+        fuel = Math.min(FUEL_MAX, fuel + 2.4 * dt)
+        if (bufferT > 0) {
+          doJump()
+        } else if (isFootOverGap(px)) {
+          onGround = false
+          vy = 60
         }
-        vy = Math.min(vy, 900)
-        player.pos.y += vy * k.dt()
-        // flight ceiling: no escaping over the top
-        if (player.pos.y < 92) {
-          player.pos.y = 92
+      } else {
+        if (coyoteT > 0) {
+          coyoteT -= dt
+          if (bufferT > 0) doJump()
+        }
+        const thrusting = holding && fuel > 0 && vy > -260
+        if (thrusting) {
+          fuel = Math.max(0, fuel - dt)
+          vy -= 1850 * dt
+          vy = Math.max(vy, -520)
+          if (k.rand(0, 1) < 0.45) {
+            spawnParticles(k, session, PLAYER_X - 4, player.pos.y + 20, [251, 146, 60], 1, 70, 260, 5)
+          }
+        } else {
+          vy += 1500 * dt
+        }
+        vy = Math.min(vy, 880)
+        player.pos.y += vy * dt
+
+        if (player.pos.y < CEILING_Y) {
+          player.pos.y = CEILING_Y
           if (vy < 0) vy = 0
         }
-        const overGap = gaps.some((g) => px > g.x && px < g.x + g.w)
-        if (player.pos.y >= GROUND_Y - 28 && !overGap) {
-          player.pos.y = GROUND_Y - 28
+
+        const overGap = isFootOverGap(px)
+        if (player.pos.y >= GROUND_Y - PLAYER_HALF && !overGap && vy >= 0) {
+          player.pos.y = GROUND_Y - PLAYER_HALF
           vy = 0
           onGround = true
-          landT = 0.18
-        }
-      } else {
-        airT = 0
-        fuel = Math.min(FUEL_MAX, fuel + 2.2 * k.dt())
-        for (const g of gaps) {
-          if (g.fell) continue
-          if (px > g.x && px < g.x + g.w) {
-            onGround = false
-            vy = 80
-            break
-          }
+          landSquash = 0.16
+          spawnParticles(k, session, PLAYER_X, GROUND_Y, [215, 180, 130], 5, 100, 240, 4)
         }
       }
 
-      // Character animation: landing squash, run bob, jump stretch
-      animT += k.dt()
-      if (landT > 0) {
-        landT -= k.dt()
-        const p = 1 - Math.max(0, landT) / 0.18
-        player.scale.x = PLAYER_SCALE * (1 + 0.25 * (1 - p))
-        player.scale.y = PLAYER_SCALE * (1 - 0.3 * (1 - p))
-      } else if (onGround) {
-        player.scale.x = PLAYER_SCALE
-        player.scale.y = PLAYER_SCALE + Math.sin(animT * 10) * 0.035
-      } else if (vy < 0) {
-        player.scale.x = PLAYER_SCALE * 0.86
-        player.scale.y = PLAYER_SCALE * 1.14
+      // Squash & stretch juice
+      if (landSquash > 0) {
+        landSquash -= dt
+        const p = landSquash / 0.16
+        player.scale = k.vec2(0.62 * (1 + p * 0.25), 0.62 * (1 - p * 0.28))
+      } else if (!onGround) {
+        player.scale = k.vec2(vy < 0 ? 0.56 : 0.6, vy < 0 ? 0.7 : 0.65)
       } else {
-        player.scale.x = PLAYER_SCALE * 0.93
-        player.scale.y = PLAYER_SCALE * 1.07
+        player.scale = k.vec2(0.62, 0.62 + Math.sin(animT * 12) * 0.03)
       }
 
-      fuelFill.width = Math.max(0, (fuel / FUEL_MAX) * 100)
-
-      if (player.pos.y > GROUND_Y + 40) {
-        fall()
+      if (player.pos.y > H + 30) {
+        fallOut()
+        return
       }
 
+      // Score gaps cleared
       for (const g of gaps) {
-        if (!g.counted && g.x + g.w < px - 10) {
+        if (!g.counted && g.x + g.w < px - 14) {
           g.counted = true
           score++
-          renderHud()
+          sfx.score(1)
+          emitHud()
         }
       }
 
-      while (nextGapAt < scroll + W * 1.5) addGap()
-      while (gaps.length && gaps[0].x + gaps[0].w < scroll - 100) gaps.shift()
+      // Collect coins
+      for (const c of coins) {
+        if (c.taken) continue
+        const cx = c.x - scroll
+        if (Math.hypot(cx - PLAYER_X, c.y - player.pos.y) < 38) {
+          c.taken = true
+          score += 2
+          sfx.bonus()
+          spawnRing(k, session, cx, c.y, [250, 204, 21], 10, 38, 0.24, 3)
+          popupText(k, session, cx, c.y - 18, '+2', [250, 204, 21], 17)
+          emitHud()
+        }
+      }
 
-      syncGaps()
+      while (nextGapAt < scroll + W * 1.6) addGap()
+      while (gaps.length && gaps[0].x + gaps[0].w < scroll - 120) gaps.shift()
+      while (coins.length && coins[0].x < scroll - 80) coins.shift()
     })
 
     const input = createGameInput(k)
     input.onPress(() => {
-      if (over) return
-      if (onGround) {
-        onGround = false
-        vy = -520
-        landT = 0
+      if (session.phase === 'ready') {
+        session.start()
+        return
       }
+      if (session.phase !== 'playing') return
       holding = true
+      bufferT = 0.13
     })
     input.onRelease(() => {
       holding = false
     })
 
-    renderHud()
-    syncGaps()
-
-    return () => {
+    session.onCleanup(() => {
       input.cancel()
-      update.cancel()
       k.destroyAll(TAG)
-      resetBackground(k)
-    }
+    })
+
+    emitHud()
   },
 }

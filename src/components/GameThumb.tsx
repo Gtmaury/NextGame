@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
-import { peekProcessedThumb, processedThumbUrl } from '../games/assets'
+import { useState } from 'react'
+import { getCatalogEntry } from '../games/catalog'
 
 interface Props {
   id: string
   src: string
   title: string
-  size?: 'feed' | 'saved' | 'tile'
+  size?: 'feed' | 'saved' | 'tile' | 'sm'
 }
 
 function initials(title: string): string {
@@ -15,34 +15,14 @@ function initials(title: string): string {
 }
 
 export default function GameThumb({ id, src, title, size = 'feed' }: Props) {
-  const [url, setUrl] = useState<string | null>(() => peekProcessedThumb(src) ?? null)
   const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    setFailed(false)
-    const cached = peekProcessedThumb(src)
-    if (cached) {
-      setUrl(cached)
-      return
-    }
-    setUrl(null)
-    processedThumbUrl(src)
-      .then((u) => {
-        if (alive) setUrl(u)
-      })
-      .catch(() => {
-        if (alive) setFailed(true)
-      })
-    return () => {
-      alive = false
-    }
-  }, [src])
+  const entry = getCatalogEntry(id)
 
   if (failed) {
     return (
       <div
-        className={`thumb-fallback thumb-fallback--${id} thumb-fallback--${size}`}
+        className={`thumb-fallback thumb-fallback--${size}`}
+        style={{ background: entry.palette.accent, color: entry.palette.accentInk }}
         aria-hidden="true"
       >
         {initials(title)}
@@ -50,20 +30,13 @@ export default function GameThumb({ id, src, title, size = 'feed' }: Props) {
     )
   }
 
-  if (!url) {
-    return (
-      <div
-        className={`thumb-img thumb-img--${size} thumb-pending`}
-        aria-hidden="true"
-      />
-    )
-  }
-
   return (
     <img
       className={`thumb-img thumb-img--${size}`}
-      src={url}
+      src={src}
       alt=""
+      loading="eager"
+      decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
     />

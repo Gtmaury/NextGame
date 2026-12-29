@@ -1,62 +1,100 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { applyAccent } from '../games/accents'
-import { gameIds, gameMeta, shuffle } from '../games/meta'
-import { getSaved, isSaved, toggleSaved } from '../runtime/saved'
-import { preloadGame } from '../runtime/preload'
-import { isPremium } from '../runtime/premium'
-import { getAttempts } from '../runtime/attempts'
-import { getHighScore } from '../runtime/highscore'
 import {
-  attemptsCount,
-  gameTitle,
-  recordLabel,
-  t,
-} from '../i18n'
+  applyAccent,
+  GAME_CATALOG,
+  gameIds,
+  getCatalogEntry,
+  getMedal,
+  shuffle,
+} from '../games/catalog'
 import { useLocale } from '../hooks/useLocale'
+import { categoryLabel, gameHint, gameTagline, gameTitle, setLocale, t } from '../i18n'
+import { isMuted, sfx, subscribeMuted, toggleMuted } from '../runtime/audio'
+import { getHighScore, getTotalScore, resetAllScores } from '../runtime/highscore'
+import { preloadGame } from '../runtime/preload'
+import { getSaved, isSaved, toggleSaved } from '../runtime/saved'
+import type { GameCategory } from '../types'
 import GameThumb from './GameThumb'
-import LanguageBar from './LanguageBar'
+import {
+  BrandMark,
+  HeartIcon,
+  MedalIcon,
+  PlayIcon,
+  ShuffleIcon,
+  SoundIcon,
+  TrophyIcon,
+} from './Icon'
 
 const DESKTOP_MQ = '(min-width: 900px)'
+const BINANCE_EMAIL = 'gtmauan@gmail.com'
 
-function HeartIcon({ filled }: { filled: boolean }) {
-  return (
-    <svg viewBox="0 0 11 9" aria-hidden="true">
-      <path
-        fill="currentColor"
-        opacity={filled ? 1 : 0.55}
-        d="M2 0h3v1h1v1h1V1h1V0h3v1h1v3H10v1H9v1H8v1H7v1H6v1H5V7H4V6H3V5H2V4H1V3H0V1h1V0h1z"
-      />
-    </svg>
+type FilterKey = 'all' | 'fav' | GameCategory
+const FILTERS: FilterKey[] = ['all', 'fav', 'reflex', 'action', 'timing', 'memory', 'precision']
+
+function useIsDesktop() {
+  const [desktop, setDesktop] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_MQ).matches,
   )
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_MQ)
+    const onChange = () => setDesktop(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return desktop
 }
 
-function HeartSaveButton({
+function useMuted() {
+  const [m, setM] = useState(isMuted)
+  useEffect(() => subscribeMuted(() => setM(isMuted())), [])
+  return m
+}
+
+function controlBadges(controls: string[]): string[] {
+  return controls.map((c) => {
+    switch (c) {
+      case 'drag':
+        return 'DRAG'
+      case 'arrows':
+        return '← →'
+      case 'space':
+        return 'SPACE'
+      case 'hold':
+        return 'HOLD'
+      default:
+        return 'TAP'
+    }
+  })
+}
+
+function HeartToggle({
   saved,
   onToggle,
+  compact = false,
 }: {
   saved: boolean
   onToggle: () => void
+  compact?: boolean
 }) {
   return (
     <button
       type="button"
-      className={'heart-btn' + (saved ? ' on' : '')}
+      className={'heart-btn' + (saved ? ' on' : '') + (compact ? ' heart-btn--sm' : '')}
       aria-label={saved ? t('saved') : t('save')}
       aria-pressed={saved}
       onClick={(e) => {
         e.stopPropagation()
+        sfx.ui()
         onToggle()
       }}
     >
-      <HeartIcon filled={saved} />
+      <HeartIcon filled={saved} size={compact ? 16 : 19} />
     </button>
   )
 }
 
-const BINANCE_EMAIL = 'gtmauan@gmail.com'
-
-function DonateButton() {
+function DonatePopover() {
   useLocale()
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -74,6 +112,7 @@ function DonateButton() {
   async function copyEmail() {
     try {
       await navigator.clipboard.writeText(BINANCE_EMAIL)
+      sfx.bonus()
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {
@@ -85,39 +124,26 @@ function DonateButton() {
     <div className="donate-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={'donate-btn' + (open ? ' on' : '')}
+        className={'icon-pill' + (open ? ' on' : '')}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          sfx.ui()
+          setOpen((v) => !v)
+        }}
       >
         {t('donate')}
       </button>
       {open && (
-        <div className="donate-pop" role="dialog" aria-label={t('donate')}>
-          <p className="donate-line">
-            Binance: {BINANCE_EMAIL}
-          </p>
-          <button type="button" className="donate-copy" onClick={copyEmail}>
+        <div className="donate-pop" role="dialog" aria-label={t('donateTitle')}>
+          <div className="donate-head">{t('donateTitle')}</div>
+          <p className="donate-line">Binance: {BINANCE_EMAIL}</p>
+          <button type="button" className="cta-primary donate-copy" onClick={copyEmail}>
             {copied ? t('donateCopied') : t('donateCopy')}
           </button>
         </div>
       )}
     </div>
   )
-}
-
-function useIsDesktop() {
-  const [desktop, setDesktop] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_MQ).matches,
-  )
-
-  useEffect(() => {
-    const mq = window.matchMedia(DESKTOP_MQ)
-    const onChange = () => setDesktop(mq.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-
-  return desktop
 }
 
 interface Props {
@@ -127,35 +153,43 @@ interface Props {
 
 export default function Feed({ playingId, onEnter }: Props) {
   const [tab, setTab] = useState<'feed' | 'saved' | 'scores'>('feed')
-  const [premium] = useState(isPremium())
-  const [attempts, setAttempts] = useState(getAttempts())
   const [accentId, setAccentId] = useState(gameIds[0] ?? 'jump')
+  const [savedVersion, setSavedVersion] = useState(0)
   const screenRef = useRef<HTMLDivElement>(null)
   const desktop = useIsDesktop()
-  useLocale()
-
-  useEffect(() => {
-    if (playingId === null) {
-      setAttempts(getAttempts())
-    }
-  }, [playingId])
+  const locale = useLocale()
+  const muted = useMuted()
 
   useEffect(() => {
     if (playingId) return
     applyAccent(screenRef.current, accentId)
   }, [accentId, playingId, tab])
 
+  function handleEnter(id: string) {
+    sfx.ui()
+    onEnter(id)
+  }
+
+  function handleToggleSave(id: string) {
+    toggleSaved(id)
+    setSavedVersion((v) => v + 1)
+  }
+
   return (
     <div className={'feed-screen' + (desktop ? ' feed-screen--desktop' : '')} ref={screenRef}>
       <header className="feed-header">
-        <span className="brand">NextGame</span>
-        <div className="tabs" role="tablist">
+        <div className="brand">
+          <BrandMark size={26} />
+          <span className="brand-text">NextGame</span>
+        </div>
+
+        <nav className="tabs" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'feed'}
             className={tab === 'feed' ? 'active' : ''}
-            onClick={() => setTab('feed')}
+            onClick={() => { sfx.ui(); setTab('feed') }}
           >
             {t('tabPlay')}
           </button>
@@ -164,7 +198,7 @@ export default function Feed({ playingId, onEnter }: Props) {
             role="tab"
             aria-selected={tab === 'saved'}
             className={tab === 'saved' ? 'active' : ''}
-            onClick={() => setTab('saved')}
+            onClick={() => { sfx.ui(); setTab('saved') }}
           >
             {t('tabSaved')}
           </button>
@@ -173,31 +207,61 @@ export default function Feed({ playingId, onEnter }: Props) {
             role="tab"
             aria-selected={tab === 'scores'}
             className={tab === 'scores' ? 'active' : ''}
-            onClick={() => setTab('scores')}
+            onClick={() => { sfx.ui(); setTab('scores') }}
           >
             {t('tabScores')}
           </button>
-        </div>
-        <div className="feed-header-end">
-          <span className="attempts-chip" aria-label={t('attemptsAria')}>
-            {premium ? t('attemptsInfinite') : attemptsCount(attempts)}
-          </span>
-          <DonateButton />
+        </nav>
+
+        <div className="header-utils">
+          <button
+            type="button"
+            className="util-btn"
+            aria-label={muted ? t('unmute') : t('mute')}
+            onClick={toggleMuted}
+          >
+            <SoundIcon muted={muted} size={17} />
+          </button>
+          <button
+            type="button"
+            className="util-btn util-btn--lang"
+            aria-label={t('langToggle')}
+            onClick={() => {
+              sfx.ui()
+              setLocale(locale === 'en' ? 'es' : 'en')
+            }}
+          >
+            {locale.toUpperCase()}
+          </button>
+          <DonatePopover />
         </div>
       </header>
 
       {tab === 'feed' ? (
         desktop ? (
-          <GameCatalog onEnter={onEnter} onVisibleId={setAccentId} />
+          <GameCatalog
+            onEnter={handleEnter}
+            onHover={setAccentId}
+            savedVersion={savedVersion}
+            onToggleSave={handleToggleSave}
+          />
         ) : (
-          <GameFeed onEnter={onEnter} onVisibleId={setAccentId} />
+          <GameFeed
+            onEnter={handleEnter}
+            onVisibleId={setAccentId}
+            savedVersion={savedVersion}
+            onToggleSave={handleToggleSave}
+          />
         )
       ) : tab === 'saved' ? (
-        <SavedList onEnter={onEnter} />
+        <SavedList
+          onEnter={handleEnter}
+          savedVersion={savedVersion}
+          onToggleSave={handleToggleSave}
+        />
       ) : (
-        <ScoresList />
+        <ScoresList onEnter={handleEnter} />
       )}
-      <LanguageBar />
     </div>
   )
 }
@@ -205,103 +269,189 @@ export default function Feed({ playingId, onEnter }: Props) {
 function GameFeed({
   onEnter,
   onVisibleId,
+  onToggleSave,
 }: {
   onEnter: (id: string) => void
   onVisibleId: (id: string) => void
+  savedVersion: number
+  onToggleSave: (id: string) => void
 }) {
-  const [order] = useState(() => shuffle(gameIds))
+  useLocale()
+  const [order, setOrder] = useState(() => shuffle(gameIds))
   const [index, setIndex] = useState(0)
-  const start = useRef<{ x: number; y: number } | null>(null)
+  const [dragY, setDragY] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const startRef = useRef<{ x: number; y: number } | null>(null)
+  const wheelLockRef = useRef(0)
 
   const len = order.length
   const wrapped = ((index % len) + len) % len
   const visibleId = order[wrapped]
-  useLocale()
+  const prevId = order[(wrapped - 1 + len) % len]
+  const nextId = order[(wrapped + 1) % len]
 
   useEffect(() => {
     onVisibleId(visibleId)
   }, [visibleId, onVisibleId])
 
   useEffect(() => {
-    preloadGame(order[(wrapped + 1) % len])
-  }, [wrapped, order, len])
+    preloadGame(nextId)
+  }, [nextId])
 
-  function next() {
-    setIndex((i) => i + 1)
+  function step(delta: number) {
+    sfx.ui()
+    setIndex((i) => i + delta)
   }
-  function prev() {
-    setIndex((i) => i - 1)
+
+  function jumpRandom() {
+    sfx.ui()
+    setOrder(shuffle(gameIds))
+    setIndex(0)
   }
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    start.current = { x: e.clientX, y: e.clientY }
+    if ((e.target as HTMLElement).closest('button')) return
+    startRef.current = { x: e.clientX, y: e.clientY }
+    setDragging(true)
+  }
+
+  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+    if (!startRef.current) return
+    const dy = e.clientY - startRef.current.y
+    setDragY(Math.max(-140, Math.min(140, dy)))
   }
 
   function onPointerUp(e: PointerEvent<HTMLDivElement>) {
-    if (!start.current) return
-    if ((e.target as HTMLElement).closest('button')) {
-      start.current = null
-      return
-    }
-    const dx = e.clientX - start.current.x
-    const dy = e.clientY - start.current.y
-    start.current = null
-    if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) {
-      if (dy < 0) next()
-      else prev()
-    } else if (Math.abs(dy) < 12 && Math.abs(dx) < 12) {
-      onEnter(order[wrapped])
+    if (!startRef.current) return
+    const dy = e.clientY - startRef.current.y
+    const dx = e.clientX - startRef.current.x
+    startRef.current = null
+    setDragging(false)
+    setDragY(0)
+    if (Math.abs(dy) > 54 && Math.abs(dy) > Math.abs(dx)) {
+      if (dy < 0) step(1)
+      else step(-1)
     }
   }
+
+  const entry = getCatalogEntry(visibleId)
+  const title = gameTitle(visibleId)
+  const best = getHighScore(visibleId)
+  const medal = getMedal(visibleId, best)
+  const saved = isSaved(visibleId)
+  const badges = controlBadges(entry.controls)
 
   return (
     <div
       className="game-feed"
       onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
       onWheel={(e) => {
-        if (e.deltaY > 0) next()
-        else if (e.deltaY < 0) prev()
+        const now = Date.now()
+        if (now - wheelLockRef.current < 300) return
+        if (Math.abs(e.deltaY) < 16) return
+        wheelLockRef.current = now
+        if (e.deltaY > 0) step(1)
+        else step(-1)
       }}
     >
-      <GameCard key={wrapped} id={order[wrapped]} onEnter={onEnter} />
-      <div className="feed-hint">{t('feedHint')}</div>
-    </div>
-  )
-}
-
-function GameCard({ id, onEnter }: { id: string; onEnter: (id: string) => void }) {
-  const meta = gameMeta[id]
-  const [saved, setSaved] = useState(isSaved(id))
-  const record = meta ? getHighScore(id) : 0
-  const variant = meta ? `card--${id}` : 'card--default'
-  const title = gameTitle(id)
-  useLocale()
-
-  if (!meta) return null
-
-  return (
-    <div className={`game-card ${variant}`}>
-      <div className="card-panel">
-        <GameThumb id={id} src={meta.thumbnail} title={title} />
-        <h2>{title}</h2>
-        {record > 0 && <div className="record-chip">🏆 {recordLabel(record)}</div>}
-        <div className="card-actions">
-          <HeartSaveButton
-            saved={saved}
-            onToggle={() => setSaved(toggleSaved(id))}
-          />
+      {/* Subtle progress dots on right edge */}
+      <div className="feed-dots" aria-hidden="true">
+        {order.map((id, i) => (
           <button
+            key={id}
             type="button"
-            className="play-btn"
+            className={'feed-dot' + (i === wrapped ? ' active' : '')}
             onClick={(e) => {
               e.stopPropagation()
-              onEnter(id)
+              sfx.ui()
+              setIndex(i)
             }}
-          >
-            {t('play')}
-          </button>
+          />
+        ))}
+      </div>
+
+      {/* Peek previous & next labels for clear swipe affordance */}
+      <div className="feed-peek feed-peek--top" aria-hidden="true">
+        <span>↑ {gameTitle(prevId)}</span>
+      </div>
+
+      <div
+        className="game-card-stage"
+        style={{
+          transform: `translateY(${dragY}px) scale(${dragging ? 0.99 : 1})`,
+          transition: dragging ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <div
+          key={visibleId}
+          className="game-card"
+          style={{
+            background: `radial-gradient(circle at 50% 24%, ${entry.palette.accent}30, transparent 58%)`,
+          }}
+        >
+          <div className="card-panel">
+            <div className="card-top-row">
+              <span className="cat-chip">{categoryLabel(entry.category)}</span>
+              <span className="index-chip">{wrapped + 1} / {len}</span>
+            </div>
+
+            <div className="card-art-wrap" onClick={() => onEnter(visibleId)}>
+              <GameThumb id={visibleId} src={entry.thumbnail} title={title} size="feed" />
+            </div>
+
+            <div className="card-copy">
+              <h2>{title}</h2>
+              <p className="card-tagline">{gameTagline(visibleId)}</p>
+            </div>
+
+            <div className="card-meta-row">
+              <div className="keycap-row">
+                {badges.map((b) => (
+                  <kbd key={b} className="keycap">{b}</kbd>
+                ))}
+              </div>
+              {best > 0 && (
+                <div className="record-chip">
+                  {medal !== 'none' ? <MedalIcon tier={medal} size={14} /> : <TrophyIcon size={13} />}
+                  <span>{best}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="card-actions">
+              <HeartToggle saved={saved} onToggle={() => onToggleSave(visibleId)} />
+              <button
+                type="button"
+                className="cta-primary card-play-btn"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onEnter(visibleId)
+                }}
+              >
+                <PlayIcon size={16} />
+                <span>{t('play')}</span>
+              </button>
+              <button
+                type="button"
+                className="util-btn shuffle-btn"
+                aria-label={t('random')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  jumpRandom()
+                }}
+              >
+                <ShuffleIcon size={17} />
+              </button>
+            </div>
+          </div>
         </div>
+      </div>
+
+      <div className="feed-peek feed-peek--bottom" aria-hidden="true">
+        <span>↓ {gameTitle(nextId)} · {t('feedHint')}</span>
       </div>
     </div>
   )
@@ -309,152 +459,130 @@ function GameCard({ id, onEnter }: { id: string; onEnter: (id: string) => void }
 
 function GameCatalog({
   onEnter,
-  onVisibleId,
+  onHover,
+  onToggleSave,
 }: {
   onEnter: (id: string) => void
-  onVisibleId: (id: string) => void
+  onHover: (id: string) => void
+  savedVersion: number
+  onToggleSave: (id: string) => void
 }) {
-  const [order] = useState(() => shuffle(gameIds))
-  const featuredId = useMemo(() => {
-    let best = order[0]
-    let bestScore = 0
-    for (const id of order) {
-      const s = getHighScore(id)
-      if (s > bestScore) {
-        bestScore = s
-        best = id
-      }
-    }
-    return best
-  }, [order])
-  const rest = useMemo(() => order.filter((id) => id !== featuredId), [order, featuredId])
-  const shelfRef = useRef<HTMLDivElement>(null)
+  useLocale()
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const [order, setOrder] = useState(() => gameIds)
+
+  const visibleIds = useMemo(() => {
+    const savedList = getSaved()
+    return order.filter((id) => {
+      if (filter === 'all') return true
+      if (filter === 'fav') return savedList.includes(id)
+      return GAME_CATALOG[id]?.category === filter
+    })
+  }, [order, filter])
 
   useEffect(() => {
-    onVisibleId(featuredId)
-  }, [featuredId, onVisibleId])
+    visibleIds.slice(0, 4).forEach(preloadGame)
+  }, [visibleIds])
 
-  useEffect(() => {
-    rest.slice(0, 4).forEach(preloadGame)
-  }, [rest])
-
-  useEffect(() => {
-    const node = shelfRef.current
-    if (!node) return
-    const shelf: HTMLDivElement = node
-
-    let target = shelf.scrollLeft
-    let current = shelf.scrollLeft
-    let raf = 0
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const ease = 0.14
-
-    function maxScroll() {
-      return Math.max(0, shelf.scrollWidth - shelf.clientWidth)
-    }
-
-    function tick() {
-      const diff = target - current
-      if (Math.abs(diff) < 0.35) {
-        current = target
-        shelf.scrollLeft = current
-        raf = 0
-        return
-      }
-      current += diff * ease
-      shelf.scrollLeft = current
-      raf = requestAnimationFrame(tick)
-    }
-
-    function wheelPx(e: WheelEvent) {
-      let dx = e.deltaX
-      let dy = e.deltaY
-      if (e.deltaMode === 1) {
-        dx *= 16
-        dy *= 16
-      } else if (e.deltaMode === 2) {
-        dx *= shelf.clientWidth
-        dy *= shelf.clientHeight
-      }
-      return { dx, dy }
-    }
-
-    const onWheel = (e: WheelEvent) => {
-      const { dx, dy } = wheelPx(e)
-      if (Math.abs(dy) < Math.abs(dx)) return
-      e.preventDefault()
-      const delta = dy
-      if (reduceMotion) {
-        shelf.scrollLeft = Math.max(0, Math.min(maxScroll(), shelf.scrollLeft + delta))
-        target = shelf.scrollLeft
-        current = shelf.scrollLeft
-        return
-      }
-      if (!raf) {
-        current = shelf.scrollLeft
-        target = shelf.scrollLeft
-      }
-      target = Math.max(0, Math.min(maxScroll(), target + delta))
-      if (!raf) raf = requestAnimationFrame(tick)
-    }
-
-    shelf.addEventListener('wheel', onWheel, { passive: false })
-    return () => {
-      shelf.removeEventListener('wheel', onWheel)
-      if (raf) cancelAnimationFrame(raf)
-    }
-  }, [])
-
-  /* Win8 packing: wide under the 2×2, then a stacked column of smalls, then another large. */
-  const TILE_SIZES = ['md', 'sm', 'sm', 'sm', 'lg', 'md', 'sm', 'sm', 'lg', 'sm', 'md', 'sm'] as const
+  const totalScore = getTotalScore(gameIds)
 
   return (
-    <div className="game-catalog">
-      <div className="catalog-shelf" ref={shelfRef}>
-        <CatalogCard id={featuredId} featured onEnter={onEnter} onHover={onVisibleId} />
-        {rest.map((id, i) => (
-          <CatalogCard
-            key={id}
-            id={id}
-            tileSize={TILE_SIZES[i % TILE_SIZES.length]}
-            onEnter={onEnter}
-            onHover={onVisibleId}
-          />
-        ))}
+    <div className="catalog-shell">
+      <div className="catalog-toolbar">
+        <div className="filter-pills" role="tablist">
+          {FILTERS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filter === key}
+              className={'filter-pill' + (filter === key ? ' active' : '')}
+              onClick={() => {
+                sfx.ui()
+                setFilter(key)
+              }}
+            >
+              {categoryLabel(key)}
+            </button>
+          ))}
+        </div>
+
+        <div className="toolbar-meta">
+          <span className="summary-chip">
+            <TrophyIcon size={14} />
+            <strong>{totalScore}</strong>
+          </span>
+          <button
+            type="button"
+            className="util-btn"
+            aria-label={t('random')}
+            title={t('random')}
+            onClick={() => {
+              sfx.ui()
+              setOrder(shuffle(gameIds))
+            }}
+          >
+            <ShuffleIcon size={16} />
+          </button>
+        </div>
       </div>
+
+      {visibleIds.length === 0 ? (
+        <div className="empty">
+          <div className="empty-title">{t('emptySavedTitle')}</div>
+          <p>{t('emptySavedBody')}</p>
+        </div>
+      ) : (
+        <div className="bento-grid">
+          {visibleIds.map((id, i) => {
+            const isHero = filter === 'all' && i === 0
+            return (
+              <BentoCard
+                key={id}
+                id={id}
+                hero={isHero}
+                onEnter={onEnter}
+                onHover={onHover}
+                onToggleSave={() => onToggleSave(id)}
+              />
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
 
-function CatalogCard({
+function BentoCard({
   id,
-  featured = false,
-  tileSize = 'md',
+  hero,
   onEnter,
   onHover,
+  onToggleSave,
 }: {
   id: string
-  featured?: boolean
-  tileSize?: 'lg' | 'md' | 'sm'
+  hero: boolean
   onEnter: (id: string) => void
   onHover: (id: string) => void
+  onToggleSave: () => void
 }) {
   useLocale()
+  const entry = getCatalogEntry(id)
   const title = gameTitle(id)
-  const meta = gameMeta[id]
-  const [saved, setSaved] = useState(isSaved(id))
-  const variant = meta ? `card--${id}` : 'card--default'
-
-  if (!meta) return null
-
-  const className = featured
-    ? `catalog-featured ${variant}`
-    : `catalog-tile catalog-tile--${tileSize} ${variant}`
+  const best = getHighScore(id)
+  const medal = getMedal(id, best)
+  const saved = isSaved(id)
+  const badges = controlBadges(entry.controls)
 
   return (
     <article
-      className={className}
+      className={'bento-card' + (hero ? ' bento-card--hero' : '')}
       tabIndex={0}
+      style={{
+        ['--tile-accent' as string]: entry.palette.accent,
+        ['--tile-ink' as string]: entry.palette.accentInk,
+        background: `radial-gradient(circle at ${hero ? '32% 45%' : '50% 28%'}, ${entry.palette.accent}24, transparent 62%), var(--bg-elevated)`,
+      }}
       onMouseEnter={() => onHover(id)}
       onClick={() => onEnter(id)}
       onKeyDown={(e) => {
@@ -464,40 +592,63 @@ function CatalogCard({
         }
       }}
     >
-      <HeartSaveButton
-        saved={saved}
-        onToggle={() => setSaved(toggleSaved(id))}
-      />
-      <GameThumb
-        id={id}
-        src={meta.thumbnail}
-        title={title}
-        size="tile"
-      />
-      <div className="catalog-copy">
-        <h2>{title}</h2>
-        {tileSize !== 'sm' && (
-          <div className="card-actions">
-            <button
-              type="button"
-              className="play-btn"
-              onClick={(e) => {
-                e.stopPropagation()
-                onEnter(id)
-              }}
-            >
-              {t('play')}
-            </button>
+      <div className="bento-top">
+        <span className="cat-chip cat-chip--tile">{categoryLabel(entry.category)}</span>
+        <HeartToggle saved={saved} onToggle={onToggleSave} compact />
+      </div>
+
+      <div className="bento-art">
+        <GameThumb
+          id={id}
+          src={entry.thumbnail}
+          title={title}
+          size={hero ? 'feed' : 'tile'}
+        />
+      </div>
+
+      <div className="bento-footer">
+        <div className="bento-copy">
+          <h3>{title}</h3>
+          <p>{hero ? gameHint(id) : gameTagline(id)}</p>
+          <div className="bento-badges">
+            {badges.slice(0, 2).map((b) => (
+              <kbd key={b} className="keycap keycap--sm">{b}</kbd>
+            ))}
+            {best > 0 && (
+              <span className="record-pill">
+                {medal !== 'none' ? <MedalIcon tier={medal} size={13} /> : <TrophyIcon size={12} />}
+                <span>{best}</span>
+              </span>
+            )}
           </div>
-        )}
+        </div>
+        <button
+          type="button"
+          className="bento-play"
+          aria-label={`${t('play')} ${title}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onEnter(id)
+          }}
+        >
+          <PlayIcon size={hero ? 17 : 15} />
+          {hero && <span>{t('play')}</span>}
+        </button>
       </div>
     </article>
   )
 }
 
-function SavedList({ onEnter }: { onEnter: (id: string) => void }) {
-  const [ids, setIds] = useState<string[]>(() => getSaved())
+function SavedList({
+  onEnter,
+  onToggleSave,
+}: {
+  onEnter: (id: string) => void
+  savedVersion: number
+  onToggleSave: (id: string) => void
+}) {
   useLocale()
+  const ids = getSaved().filter((id) => GAME_CATALOG[id])
 
   if (ids.length === 0) {
     return (
@@ -509,42 +660,96 @@ function SavedList({ onEnter }: { onEnter: (id: string) => void }) {
   }
 
   return (
-    <div className="saved-list">
-      {ids.map((id) => {
-        const meta = gameMeta[id]
-        if (!meta) return null
-        return (
-          <div key={id} className={`saved-row saved-row--${id}`} onClick={() => onEnter(id)}>
-            <GameThumb id={id} src={meta.thumbnail} title={gameTitle(id)} size="saved" />
-            <span className="title">{gameTitle(id)}</span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                toggleSaved(id)
-                setIds(getSaved())
-              }}
+    <div className="list-scroll">
+      <div className="saved-grid">
+        {ids.map((id) => {
+          const entry = getCatalogEntry(id)
+          const best = getHighScore(id)
+          const medal = getMedal(id, best)
+          return (
+            <div
+              key={id}
+              className="list-row"
+              style={{ borderLeftColor: entry.palette.accent }}
+              onClick={() => onEnter(id)}
             >
-              {t('remove')}
-            </button>
-          </div>
-        )
-      })}
+              <GameThumb id={id} src={entry.thumbnail} title={gameTitle(id)} size="saved" />
+              <div className="list-row-copy">
+                <span className="list-row-title">{gameTitle(id)}</span>
+                <span className="list-row-sub">
+                  {best > 0 ? (
+                    <>
+                      {medal !== 'none' && <MedalIcon tier={medal} size={13} />}
+                      <span>{t('best')}: {best}</span>
+                    </>
+                  ) : (
+                    gameTagline(id)
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="bento-play bento-play--sm"
+                style={{ ['--tile-accent' as string]: entry.palette.accent, ['--tile-ink' as string]: entry.palette.accentInk }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onEnter(id)
+                }}
+              >
+                <PlayIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className="row-remove"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleSave(id)
+                }}
+              >
+                {t('remove')}
+              </button>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
 
-function ScoresList() {
+function ScoresList({ onEnter }: { onEnter: (id: string) => void }) {
   useLocale()
-  const rows = gameIds
-    .map((id) => ({ id, meta: gameMeta[id], score: getHighScore(id) }))
-    .filter((r) => r.meta)
-    .sort((a, b) => b.score - a.score)
-  const topId = rows[0] && rows[0].score > 0 ? rows[0].id : null
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [, setTick] = useState(0)
 
-  if (rows.every((r) => r.score === 0)) {
+  const rows = gameIds
+    .map((id) => {
+      const entry = getCatalogEntry(id)
+      const score = getHighScore(id)
+      const medal = getMedal(id, score)
+      const goldTarget = entry.medals[2]
+      const pct = Math.min(100, Math.round((score / goldTarget) * 100))
+      return { id, entry, score, medal, goldTarget, pct }
+    })
+    .sort((a, b) => b.score - a.score)
+
+  const totalScore = rows.reduce((s, r) => s + r.score, 0)
+  const goldCount = rows.filter((r) => r.medal === 'gold').length
+  const anyPlayed = rows.some((r) => r.score > 0)
+
+  function handleReset() {
+    if (!confirmReset) {
+      setConfirmReset(true)
+      window.setTimeout(() => setConfirmReset(false), 3000)
+      return
+    }
+    resetAllScores(gameIds)
+    setConfirmReset(false)
+    setTick((v) => v + 1)
+  }
+
+  if (!anyPlayed) {
     return (
-      <div className="empty empty--scores">
+      <div className="empty">
         <div className="empty-title">{t('emptyScoresTitle')}</div>
         <p>{t('emptyScoresBody')}</p>
       </div>
@@ -552,17 +757,49 @@ function ScoresList() {
   }
 
   return (
-    <div className="scores-list">
-      {rows.map((r, i) => (
-        <div key={r.id} className={`score-row score-row--${r.id}${r.id === topId ? ' top' : ''}`}>
-          <span className="pos">{i + 1}</span>
-          <GameThumb id={r.id} src={r.meta.thumbnail} title={gameTitle(r.id)} size="saved" />
-          <span className="title">{gameTitle(r.id)}</span>
-          <span className="score">
-            {r.score > 0 ? `${r.score} pts${r.id === topId ? ' 🏆' : ''}` : '—'}
-          </span>
+    <div className="list-scroll">
+      <div className="scores-summary">
+        <div className="scores-stat">
+          <span>{t('totalScore')}</span>
+          <strong>{totalScore}</strong>
         </div>
-      ))}
+        <div className="scores-stat">
+          <span>{t('medalGold')}</span>
+          <strong>{goldCount} / {rows.length}</strong>
+        </div>
+        <button type="button" className="reset-btn" onClick={handleReset}>
+          {confirmReset ? t('resetConfirm') : t('resetScores')}
+        </button>
+      </div>
+
+      <div className="scores-grid">
+        {rows.map((r, i) => (
+          <div
+            key={r.id}
+            className={'list-row score-row' + (i === 0 && r.score > 0 ? ' is-top' : '')}
+            style={{ borderLeftColor: r.entry.palette.accent }}
+            onClick={() => onEnter(r.id)}
+          >
+            <span className="score-pos">{i + 1}</span>
+            <GameThumb id={r.id} src={r.entry.thumbnail} title={gameTitle(r.id)} size="saved" />
+            <div className="list-row-copy">
+              <div className="score-title-row">
+                <span className="list-row-title">{gameTitle(r.id)}</span>
+                <span className="score-val">
+                  {r.medal !== 'none' && <MedalIcon tier={r.medal} size={14} />}
+                  {r.score > 0 ? r.score : '—'}
+                </span>
+              </div>
+              <div className="medal-bar">
+                <div
+                  className="medal-bar-fill"
+                  style={{ width: `${r.pct}%`, background: r.entry.palette.accent }}
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

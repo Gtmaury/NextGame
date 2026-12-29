@@ -5,7 +5,6 @@ import { VitePWA } from 'vite-plugin-pwa'
 export default defineConfig({
   server: {
     watch: {
-      // Windows can lock freshly downloaded TTF files and crash Vite's watcher.
       ignored: ['**/public/fonts/**'],
     },
   },
@@ -13,20 +12,32 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'fonts/*.ttf'],
+      includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png', 'fonts/*.ttf'],
       manifest: {
         name: 'NextGame',
         short_name: 'NextGame',
-        description: 'Feed vertical de minijuegos',
-        theme_color: '#0f0f1a',
-        background_color: '#0f0f1a',
+        description: 'Instant-play arcade catalog with 15 retro mini-games.',
+        theme_color: '#0c0b0e',
+        background_color: '#0c0b0e',
         display: 'standalone',
+        orientation: 'portrait',
         start_url: '/',
         icons: [
           {
             src: 'favicon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
+          },
+          {
+            src: 'icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+          },
+          {
+            src: 'icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable',
           },
         ],
       },

@@ -1,159 +1,303 @@
 import type { MiniGameDef } from '../types'
-import { hudLv, hudPts } from '../i18n'
-import { createGameInput } from './input'
+import { sfx } from '../runtime/audio'
 import { loadGameSprites } from './assets'
-import { applyBackground, makeHud, resetBackground } from './hud'
-import { getTheme } from './themes'
+import { getCatalogEntry } from './catalog'
+import { addBackdropGlow, popupText, screenFlash, spawnParticles, spawnRing } from './fx'
+import { createGameInput } from './input'
 
 export const game: MiniGameDef = {
   id: 'balance',
-  title: 'Equilibrio',
-  thumbnail: '⚖️',
-  lifeModel: 'time',
-  initialLives: 0,
+  sprites: ['balance-needle', 'balance-zone'],
   async preload(k) {
     await loadGameSprites(k, game.id)
   },
-  mount(k, cb) {
-    const TAG = game.id
-    const theme = getTheme(game.id)
-    applyBackground(k, theme.bg)
-
-    const W = k.width()
-    const H = k.height()
-    const BASE_ZONE_HALF = 48
-    let score = 0
-    let over = false
-    let marker = 0
-    let holdScoreT = 0
-    let outZoneT = 0
-    let animT = 0
-    let zonePop = 0
-    let gustT = 3
-
-    const barY = H * 0.45
-    const barW = Math.min(W - 48, 320)
+  mount(k, session) {
+    const entry = getCatalogEntry(game.id)
+    const pal = entry.palette
+    const W = session.width
+    const H = session.height
+    const barW = 360
+    const barH = 38
     const barX = W / 2
+    const barY = H * 0.48
+    k.setBackground(...pal.bg)
 
-    k.add([
-      k.circle(90),
-      k.pos(barX, barY),
-      k.anchor('center'),
-      k.color(...theme.secondary),
-      k.opacity(0.1),
-      k.z(0),
-      TAG,
-    ])
+    addBackdropGlow(k, session, pal.accentRgb, barX, barY, 210, 0.09)
 
-    k.add([
-      k.rect(barW + 16, 28),
-      k.color(30, 24, 55),
-      k.outline(2, k.rgb(...theme.muted)),
-      k.pos(barX, barY),
-      k.anchor('center'),
-      k.z(1),
-      TAG,
-    ])
-
-    const zone = k.add([
-      k.sprite('balance-zone'),
-      k.scale(1.5),
-      k.pos(barX, barY),
-      k.anchor('center'),
-      k.z(2),
-      TAG,
-    ])
-
-    const needle = k.add([
-      k.sprite('balance-needle'),
-      k.scale(1.05),
-      k.rotate(0),
-      k.pos(barX, barY),
-      k.anchor('center'),
-      k.z(5),
-      TAG,
-    ])
-
-    const hud = makeHud(k, TAG, theme)
-
-    function renderHud() {
-      hud.set({ label: hudLv(1 + Math.floor(score / 5)), score: hudPts(score) })
-    }
-
-    function end() {
-      if (over) return
-      over = true
-      cb.onLose(score)
-    }
-
-    function zoneHalf() {
-      return Math.max(20, BASE_ZONE_HALF - score * 1.5)
-    }
-
-    /** The safe zone slides left/right once chaos ramps up (from score 4). */
-    function zoneOffset() {
-      const amp = Math.min(60, Math.max(0, score - 4) * 4)
-      if (amp <= 0) return 0
-      const spd = 0.6 + Math.min(1.2, score * 0.04)
-      return Math.sin(animT * spd) * amp
-    }
-
-    function inZone() {
-      const px = marker * (barW / 2)
-      return Math.abs(px - zoneOffset()) <= zoneHalf()
-    }
+    let score = 0
+    let combo = 0
+    let maxCombo = 0
+    let marker = 0 // -1..1
+    let vel = 0
+    let zoneCenter = 0 // -1..1
+    let zoneHalf = 0.28 // synced 1:1 with drawn graphic!
+    let zonePhase = 0
+    let holdFill = 0 // 0..1 progress to next point
+    let dangerFill = 0 // 0..1 until loss
+    let gustT = 3.2
+    let gustWarn = 0 // >0 shows directional warning arrow
+    let gustDir = 1
+    let t = 0
 
     const input = createGameInput(k)
 
-    const update = k.onUpdate(() => {
-      if (over) return
+    function emitHud() {
+      session.hud({
+        score,
+        combo,
+        level: 1 + Math.floor(score / 4),
+        meter: Math.max(0, 1 - dangerFill),
+      })
+    }
 
-      const pulling = input.isDown()
-      const pullForce = 1.1 + score * 0.02
-      const releaseForce = -0.85 - score * 0.015
-      const force = pulling ? pullForce : releaseForce
-      marker += force * k.dt()
-      // chaos: random gusts shove the needle (from score 8)
-      if (score >= 8) {
-        gustT -= k.dt()
-        if (gustT <= 0) {
-          gustT = k.rand(2, 4)
-          marker += k.rand(-1, 1) < 0 ? -(0.12 + score * 0.008) : 0.12 + score * 0.008
-        }
+    session.onDraw(() => {
+      const left = barX - barW / 2
+      const right = barX + barW / 2
+      const inZone = Math.abs(marker - zoneCenter) <= zoneHalf
+
+      // Circular stability halo behind track
+      k.drawCircle({
+        pos: k.vec2(barX, barY),
+        radius: 130,
+        fill: false,
+        outline: {
+          width: 4,
+          color: inZone ? k.rgb(...pal.accentRgb) : k.rgb(...pal.danger),
+          opacity: 0.14 + holdFill * 0.25,
+        },
+      })
+
+      // Track background
+      k.drawRect({
+        pos: k.vec2(barX, barY),
+        width: barW + 16,
+        height: barH + 16,
+        radius: 20,
+        anchor: 'center',
+        color: k.rgb(20, 26, 38),
+        outline: {
+          width: 3,
+          color: inZone ? k.rgb(...pal.accentRgb) : k.rgb(...pal.danger),
+          opacity: 0.65,
+        },
+      })
+
+      // Tick marks along track
+      for (let i = -4; i <= 4; i++) {
+        const tx = barX + (i / 4) * (barW / 2 - 14)
+        k.drawRect({
+          pos: k.vec2(tx, barY),
+          width: 2,
+          height: i === 0 ? barH : barH * 0.45,
+          anchor: 'center',
+          color: k.rgb(120, 140, 165),
+          opacity: 0.2,
+        })
       }
-      marker = Math.max(-1, Math.min(1, marker))
-      needle.pos.x = barX + marker * (barW / 2)
-      zone.pos.x = barX + zoneOffset()
 
-      animT += k.dt()
-      needle.angle = marker * 28 + (inZone() ? 0 : Math.sin(animT * 35) * 6)
-      zonePop = Math.max(0, zonePop - k.dt() * 4)
-      const zs = 1.5 + zonePop * 0.25
-      zone.scale = k.vec2(zs, zs)
+      // Exact hitbox-synced SAFE ZONE graphic
+      const zLeft = barX + Math.max(-1, zoneCenter - zoneHalf) * (barW / 2)
+      const zRight = barX + Math.min(1, zoneCenter + zoneHalf) * (barW / 2)
+      const zW = Math.max(12, zRight - zLeft)
+      k.drawRect({
+        pos: k.vec2((zLeft + zRight) / 2, barY),
+        width: zW,
+        height: barH,
+        radius: 10,
+        anchor: 'center',
+        color: inZone ? k.rgb(52, 211, 153) : k.rgb(...pal.accentRgb),
+        opacity: inZone ? 0.55 + holdFill * 0.35 : 0.32,
+        outline: {
+          width: 2.5,
+          color: inZone ? k.rgb(167, 243, 208) : k.rgb(...pal.accentRgb),
+        },
+      })
 
-      if (inZone()) {
-        outZoneT = 0
-        holdScoreT += k.dt()
-        if (holdScoreT >= 0.7) {
-          holdScoreT = 0
-          score++
-          zonePop = 1
-          renderHud()
-        }
-      } else {
-        holdScoreT = 0
-        outZoneT += k.dt()
-        if (outZoneT >= 1.2) end()
+      // Progress charge bar directly below track (shows exact progress to next +1!)
+      const pY = barY + 56
+      k.drawRect({
+        pos: k.vec2(barX, pY),
+        width: 200,
+        height: 12,
+        radius: 6,
+        anchor: 'center',
+        color: k.rgb(24, 32, 46),
+        outline: { width: 2, color: k.rgb(80, 100, 128) },
+      })
+      if (holdFill > 0.01) {
+        k.drawRect({
+          pos: k.vec2(barX - 98, pY),
+          width: Math.max(6, holdFill * 196),
+          height: 8,
+          radius: 4,
+          anchor: 'left',
+          color: k.rgb(52, 211, 153),
+        })
+      }
+
+      // Stability / Danger bar above track
+      const dY = barY - 56
+      k.drawRect({
+        pos: k.vec2(barX, dY),
+        width: 200,
+        height: 10,
+        radius: 5,
+        anchor: 'center',
+        color: k.rgb(24, 32, 46),
+      })
+      const hp = Math.max(0, 1 - dangerFill)
+      k.drawRect({
+        pos: k.vec2(barX - 100, dY),
+        width: Math.max(0, hp * 200),
+        height: 10,
+        radius: 5,
+        anchor: 'left',
+        color: hp > 0.35 ? k.rgb(...pal.accentRgb) : k.rgb(...pal.danger),
+      })
+
+      // Gust warning telegraph
+      if (gustWarn > 0) {
+        const ax = gustDir > 0 ? right - 26 : left + 26
+        k.drawText({
+          text: gustDir > 0 ? '>>>' : '<<<',
+          size: 16,
+          font: 'pixel',
+          pos: k.vec2(ax, barY - 90),
+          anchor: 'center',
+          color: k.rgb(250, 204, 21),
+          opacity: Math.sin(t * 24) > 0 ? 1 : 0.4,
+        })
+      }
+
+      // Crisp needle marker with bounce angle
+      const nx = barX + marker * (barW / 2)
+      const tilt = Math.max(-18, Math.min(18, vel * 12))
+      k.drawRect({
+        pos: k.vec2(nx, barY),
+        width: 14,
+        height: barH + 26,
+        radius: 6,
+        anchor: 'center',
+        angle: tilt,
+        color: inZone ? k.rgb(255, 255, 255) : k.rgb(...pal.danger),
+        outline: { width: 3, color: k.rgb(12, 16, 26) },
+      })
+      k.drawCircle({
+        pos: k.vec2(nx, barY),
+        radius: 5,
+        color: inZone ? k.rgb(52, 211, 153) : k.rgb(255, 220, 220),
+      })
+
+      // Visual press hint pill at bottom
+      const holding = input.isDown() && session.phase === 'playing'
+      k.drawRect({
+        pos: k.vec2(W / 2, H - 135),
+        width: 190,
+        height: 46,
+        radius: 23,
+        anchor: 'center',
+        color: holding ? k.rgb(...pal.accentRgb) : k.rgb(26, 36, 52),
+        outline: { width: 2, color: k.rgb(...pal.accentRgb) },
+      })
+      k.drawText({
+        text: holding ? '→→→' : 'HOLD',
+        size: 13,
+        font: 'pixel',
+        pos: k.vec2(W / 2, H - 135),
+        anchor: 'center',
+        color: holding ? k.rgb(8, 22, 34) : k.rgb(...pal.accentRgb),
+      })
+    })
+
+    session.onTick((dt) => {
+      t += dt
+      if (session.phase === 'ready') {
+        marker = Math.sin(t * 2.2) * 0.22
       }
     })
 
-    renderHud()
+    session.onUpdate((dt) => {
+      const pulling = input.isDown()
+      const accel = pulling ? 3.9 + score * 0.05 : -3.4 - score * 0.04
+      vel += accel * dt
+      // Damping gives satisfying snappy control instead of floaty frustration
+      vel *= Math.pow(0.08, dt)
+      marker += vel * dt
 
-    return () => {
-      input.cancel()
-      update.cancel()
-      k.destroyAll(TAG)
-      resetBackground(k)
-    }
+      if (marker < -1) {
+        marker = -1
+        vel = Math.max(0, vel * -0.25)
+      } else if (marker > 1) {
+        marker = 1
+        vel = Math.min(0, vel * -0.25)
+      }
+
+      // Zone shrinks cleanly AND graphic shrinks identically
+      zoneHalf = Math.max(0.11, 0.28 - score * 0.0065)
+      if (score >= 3) {
+        const amp = Math.min(0.56, (score - 2) * 0.05)
+        const spd = 0.85 + Math.min(1.6, score * 0.055)
+        zonePhase += spd * dt
+        zoneCenter = Math.sin(zonePhase) * amp
+      } else {
+        zoneCenter = 0
+      }
+
+      // Telegraphed wind gusts from score 6
+      if (score >= 6) {
+        if (gustWarn > 0) {
+          gustWarn -= dt
+          if (gustWarn <= 0) {
+            vel += gustDir * (1.2 + Math.min(0.8, score * 0.03))
+            session.shake(4)
+            sfx.miss()
+          }
+        } else {
+          gustT -= dt
+          if (gustT <= 0) {
+            gustDir = k.rand(0, 1) < 0.5 ? -1 : 1
+            gustWarn = 0.75
+            gustT = k.rand(2.4, 4.2)
+          }
+        }
+      }
+
+      const inZone = Math.abs(marker - zoneCenter) <= zoneHalf
+      if (inZone) {
+        dangerFill = Math.max(0, dangerFill - dt * 0.9)
+        holdFill += dt / 0.65
+        if (holdFill >= 1) {
+          holdFill -= 1
+          score++
+          combo++
+          maxCombo = Math.max(maxCombo, combo)
+          const zx = barX + zoneCenter * (barW / 2)
+          sfx.score(combo)
+          spawnRing(k, session, zx, barY, [52, 211, 153], 20, 68, 0.28, 3)
+          spawnParticles(k, session, zx, barY, [52, 211, 153], 10, 160, 260, 5)
+          popupText(k, session, zx, barY - 26, '+1', [167, 243, 208], 18, 38)
+        }
+      } else {
+        combo = 0
+        holdFill = Math.max(0, holdFill - dt * 1.1)
+        dangerFill += dt / 1.9
+        if (dangerFill >= 1) {
+          dangerFill = 1
+          sfx.hit()
+          screenFlash(k, session, pal.danger, 0.3, 12, 0.28)
+          session.lose(score, { maxCombo })
+          return
+        }
+      }
+
+      emitHud()
+    })
+
+    input.onPress(() => {
+      if (session.phase === 'ready') session.start()
+    })
+
+    session.onCleanup(() => input.cancel())
+    emitHud()
   },
 }
